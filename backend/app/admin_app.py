@@ -16,13 +16,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, Query
+from fastapi import Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
 
 from app.api.v1.admin_invitations import router as admin_invitations_router
-from app.auth.admin import admin_access, parse_admin_ids
+from app.auth.admin import admin_access, authorize_admin_request, parse_admin_ids
 from app.core import (
     DB_PATH,
     connect,
@@ -123,9 +124,11 @@ def backup() -> dict[str, str]:
 
 @app.middleware("http")
 async def protect_admin_assets(request, call_next):
-    # The static admin frontend is only served to requests nginx marked as coming from Supervisor.
-    if request.url.path.startswith("/admin") and request.headers.get("x-ha-verified-source") != "supervisor":
-        return JSONResponse({"error": {"code": "forbidden", "message": "ingress required"}}, status_code=404)
+    if request.url.path.startswith("/admin"):
+        try:
+            await run_in_threadpool(authorize_admin_request, request)
+        except HTTPException:
+            return JSONResponse({"error": {"code": "forbidden", "message": "ingress required"}}, status_code=404)
     return await call_next(request)
 
 

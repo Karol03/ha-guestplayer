@@ -7,6 +7,10 @@ def test_health_and_events_are_ingress_protected() -> None:
     with connect() as db:
         db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
     with TestClient(app) as client:
-        headers = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor"}
+        headers = {
+            "X-HA-Verified-User": "admin",
+            "X-HA-Verified-Source": "supervisor",
+            "X-HA-Verified-Groups": "system-admin",
+        }
         assert client.get("/api/v1/admin/health", headers=headers).status_code == 200
         assert client.get("/api/v1/admin/events", headers=headers).status_code == 200

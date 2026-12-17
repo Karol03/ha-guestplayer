@@ -6,9 +6,14 @@ import sys
 from pathlib import Path
 
 from app import admin_app, core, guest_app
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
-ADMIN = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor"}
+ADMIN = {
+    "X-HA-Verified-User": "admin",
+    "X-HA-Verified-Source": "supervisor",
+    "X-HA-Verified-Groups": "system-admin",
+}
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -63,11 +68,39 @@ def test_applications_wait_for_migrations_instead_of_running_them(tmp_path, monk
         assert core.schema_version() == len(core.MIGRATIONS)
 
 
-def test_admin_paths_with_doubled_slashes_from_ingress_reach_the_panel(tmp_path, monkeypatch) -> None:
+def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorization(tmp_path, monkeypatch) -> None:
     # Supervisor forwards the panel as //admin/ when ingress_entry is joined to a URL ending in "/".
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "admin.sqlite3")
+    core.run_migrations()
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
+    (tmp_path / "index.html").write_text("admin panel", encoding="utf-8")
+    (tmp_path / "panel.js").write_text("admin script", encoding="utf-8")
+    router = admin_app.app.router
+    monkeypatch.setattr(router, "routes", [route for route in router.routes if getattr(route, "name", None) != "admin"])
+    admin_app.app.mount("/admin", StaticFiles(directory=tmp_path, html=True), name="admin")
+
     with TestClient(admin_app.app) as client:
         assert client.get("http://testserver//api/v1/admin/config", headers=ADMIN).status_code == 200
         assert client.get("http://testserver//api/v1/admin/config").status_code == 401
-        assert client.get("http://testserver//admin/").status_code == 404  # still no panel without Supervisor
-        if admin_app.admin_dist.exists():
-            assert client.get("http://testserver//admin/", headers=ADMIN).status_code == 200
+        for path, content in (("//admin/", "admin panel"), ("//admin/panel.js", "admin script")):
+            url = f"http://testserver{path}"
+            assert client.get(url).status_code == 404
+            for overrides in (
+                {"X-HA-Verified-Source": ""},
+                {"X-HA-Verified-User": ""},
+                {"X-HA-Verified-Groups": ""},
+                {"X-HA-Verified-Groups": "system-users"},
+                {"X-HA-Verified-User": "not-allowed"},
+            ):
+                assert client.get(url, headers={**ADMIN, **overrides}).status_code == 404
+            response = client.get(url, headers=ADMIN)
+            assert response.status_code == 200
+            assert response.text == content
+            monkeypatch.setenv("GUESTPLAYER_INGRESS_TOKEN", "test-token")
+            assert client.get(url, headers=ADMIN).status_code == 404
+            assert client.get(url, headers={**ADMIN, "X-Ingress-Token": "test-token"}).status_code == 200
+            monkeypatch.delenv("GUESTPLAYER_INGRESS_TOKEN")
+        monkeypatch.setenv("GUESTPLAYER_ADMIN_INGRESS_READY", "0")
+        assert client.get("http://testserver//api/v1/admin/config", headers=ADMIN).status_code == 503
+        assert client.get("http://testserver//admin/", headers=ADMIN).status_code == 404

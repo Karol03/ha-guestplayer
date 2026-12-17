@@ -10,6 +10,12 @@ The add-on has two parts:
 - **Guest player**: port `8000`, meant to be published on the internet, for example through a
   Cloudflare Tunnel. Everything on it requires an access token from an invitation.
 
+The admin panel requires **Home Assistant Supervisor 2026.10.4 or later**. Update Supervisor
+before updating GuestPlayer. At startup, the add-on checks the Supervisor version. If it cannot
+verify that the version is supported, it disables admin ingress without stopping the guest
+player. Restart GuestPlayer once Supervisor is up to date and reachable. The panel and its API
+also require a verified Home Assistant user ID and administrator group on every request.
+
 ## Recognizing invited devices
 
 The admin panel's **Devices** list shows a new device's reported model on the first Name line and

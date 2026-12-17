@@ -4,7 +4,11 @@ from datetime import UTC, datetime
 from app import admin_app, core, guest_app
 from fastapi.testclient import TestClient
 
-ADMIN = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor"}
+ADMIN = {
+    "X-HA-Verified-User": "admin",
+    "X-HA-Verified-Source": "supervisor",
+    "X-HA-Verified-Groups": "system-admin",
+}
 
 
 def test_redeemed_device_is_listed_and_secrets_stay_out_of_logs(

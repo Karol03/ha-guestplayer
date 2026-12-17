@@ -39,7 +39,10 @@ def test_unconfigured_behaves_as_denied(monkeypatch, issue_access) -> None:
         db.execute("UPDATE configuration SET allowed_admin_ids='' WHERE id=1")
     with TestClient(admin_app) as admin:
         health = admin.get("/api/v1/admin/health", headers={
-            "x-ha-verified-user": "x", "x-ha-verified-source": "supervisor"})
+            "x-ha-verified-user": "x",
+            "x-ha-verified-source": "supervisor",
+            "x-ha-verified-groups": "system-admin",
+        })
         assert health.status_code == 200
         assert health.json()["music_assistant"]["status"] == "unconfigured"
 

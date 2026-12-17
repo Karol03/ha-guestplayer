@@ -22,6 +22,7 @@ def _headers() -> dict[str, str]:
     return {
         "X-HA-Verified-User": "admin",
         "X-HA-Verified-Source": "supervisor",
+        "X-HA-Verified-Groups": "system-admin",
         "X-GuestPlayer-CSRF": "1",
     }
 
@@ -194,7 +195,7 @@ def test_invitation_generation_failure_returns_actionable_error(tmp_path, monkey
 def test_empty_allow_list_admits_any_ingress_administrator(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
     core.run_migrations()
-    headers = {"X-HA-Verified-User": "8f2c0a", "X-HA-Verified-Source": "supervisor"}
+    headers = {**_headers(), "X-HA-Verified-User": "8f2c0a"}
     with TestClient(admin_app.app) as client:
         assert client.get("/api/v1/admin/invitations", headers=headers).status_code == 200
         with core.connect() as db:

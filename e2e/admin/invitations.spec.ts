@@ -10,6 +10,7 @@ test.use({
   extraHTTPHeaders: {
     "X-HA-Verified-User": "admin",
     "X-HA-Verified-Source": "supervisor",
+    "X-HA-Verified-Groups": "system-admin",
   },
 });
 
@@ -51,6 +52,7 @@ test('devices with the same reported model remain separately manageable', async 
     headers: {
       'X-HA-Verified-User': 'admin',
       'X-HA-Verified-Source': 'supervisor',
+      'X-HA-Verified-Groups': 'system-admin',
       'X-GuestPlayer-CSRF': '1',
     },
     data: {

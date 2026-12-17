@@ -57,7 +57,11 @@ test("fragment links redeem in the browser without exposing tokens in admin list
   const accessToken = (await page.context().cookies(origin)).find(({ name }) => name === "gp_access")?.value;
   expect(accessToken).toBeTruthy();
 
-  const admin = { "X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor" };
+  const admin = {
+    "X-HA-Verified-User": "admin",
+    "X-HA-Verified-Source": "supervisor",
+    "X-HA-Verified-Groups": "system-admin",
+  };
   const devices = await request.get(`${ADMIN_URL}/api/v1/admin/devices`, { headers: admin });
   const invitations = await request.get(`${ADMIN_URL}/api/v1/admin/invitations`, { headers: admin });
   const devicesBody = await devices.text();
@@ -72,7 +76,11 @@ test("fragment links redeem in the browser without exposing tokens in admin list
 });
 
 test("the guest server has no admin routes or admin frontend", async ({ request }) => {
-  const admin = { "X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor" };
+  const admin = {
+    "X-HA-Verified-User": "admin",
+    "X-HA-Verified-Source": "supervisor",
+    "X-HA-Verified-Groups": "system-admin",
+  };
   for (const path of ["/admin/", "/api/v1/admin/config", "/api/v1/admin/devices", "/api/v1/admin/invitations"]) {
     expect((await request.get(path, { headers: admin })).status()).toBe(404);
   }

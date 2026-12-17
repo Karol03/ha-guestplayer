@@ -70,7 +70,12 @@ fi
 PLAYER_PID=$!
 
 # Admin app: HA ingress only; it never needs the Music Assistant credentials.
+admin_ingress_ready=0
+if "${backend[@]}" python3 -m app.auth.supervisor; then
+    admin_ingress_ready=1
+fi
 env -u GUESTPLAYER_MA_URL -u GUESTPLAYER_MA_TOKEN -u GUESTPLAYER_MA_PLAYER_ID \
+    GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" \
     "${backend[@]}" uvicorn app.admin_app:app --host 127.0.0.1 --port 9001 &
 ADMIN_PID=$!
 
@@ -84,7 +89,7 @@ for url in ("http://127.0.0.1:9000/api/v1/health", "http://127.0.0.1:9001/api/v1
             urllib.request.urlopen(url, timeout=2)
             break
         except urllib.error.HTTPError:
-            break  # the admin app answers 401 without ingress headers: it is up
+            break  # an HTTP error from the protected admin endpoint also means it is up
         except OSError:
             if time.monotonic() > deadline:
                 sys.exit(f"backend did not start: {url}")
