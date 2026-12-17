@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -23,6 +24,7 @@ from app.services.access_tokens import hash_token, redeem_invitation, redemption
 from app.services.device_summary import summarize_device
 
 router = APIRouter(tags=["invitation"])
+_INVITATION_TOKEN = re.compile(r"[A-Za-z0-9+/]{85}[AQgw]==")
 
 _SCRIPT = """
 const params = new URLSearchParams(location.hash.slice(1));
@@ -84,15 +86,18 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
     if retry_after is not None:
         return not_found_page(retry_after)
 
+    if not _INVITATION_TOKEN.fullmatch(invitation_token):
+        redemption_limiter.record_failure(client)
+        return not_found_page()
+
     db = connect()
     try:
         if not public_player_enabled(db):
             return not_found_page()
         device = identify(request.cookies.get(COOKIE_NAME))
-        if invitation_token and _same_invitation(db, invitation_token, device):
+        if _same_invitation(db, invitation_token, device):
             return success
-        result = redeem_invitation(db, invitation_token, summarize_device(request.headers)) \
-            if invitation_token else None
+        result = redeem_invitation(db, invitation_token, summarize_device(request.headers))
     finally:
         db.close()
 

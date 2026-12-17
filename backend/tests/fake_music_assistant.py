@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+from itertools import count
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -23,6 +24,9 @@ class FakeMusicAssistant:
             {"queue_item_id": "a", "name": "One", "duration": 100, "media_item": {"artists": [{"name": "X"}]}},
             {"queue_item_id": "b", "name": "Two", "duration": 120, "media_item": {"artists": [{"name": "Y"}]}},
         ]
+        self.added_ids = count(1)
+        self.album_tracks = [{"uri": "library://track/3"}]
+        self.playlist_tracks = [{"uri": "library://track/4"}, {"uri": "library://track/5"}]
         self.port = 0
         self._clients: set = set()
         self._loop = asyncio.new_event_loop()
@@ -78,17 +82,33 @@ class FakeMusicAssistant:
             }
             if query in categorized:
                 return {"message_id": mid, "result": categorized[query]}
+        if command == "player_queues/play_media":
+            media = args["media"] if isinstance(args["media"], list) else [args["media"]]
+            offset = ((self.queue.get("current_index") or 0) + 1
+                  if args["option"] == "next" else len(self.items))
+            self.items[offset:offset] = [self._make_added_item(uri) for uri in media]
+            self.queue["items_last_updated"] = self.queue.get("items_last_updated", 0) + 1
+        elif command == "player_queues/delete_item":
+            self.items = [item for item in self.items if item["queue_item_id"] != args["item_id_or_index"]]
+        elif command == "player_queues/clear":
+            self.items.clear()
+            self.queue["current_index"] = None
         offset = args.get("offset", 0)
         limit = args.get("limit", 500)
         results = {
             "players/all": self.players,
-            "player_queues/get": self.queue,
+            "player_queues/get": {**self.queue, "items": len(self.items)},
             "player_queues/items": self.items[offset:offset + limit],
+            "music/albums/album_tracks": self.album_tracks,
+            "music/playlists/playlist_tracks": self.playlist_tracks,
             "music/search": {"tracks": [{"uri": "library://track/1", "name": "Found",
                                          "artists": [{"name": "Z"}]}],
                              "albums": [], "playlists": []},
         }
         return {"message_id": mid, "result": results.get(command)}
+
+    def _make_added_item(self, uri: str) -> dict:
+        return {"queue_item_id": f"added-{next(self.added_ids)}", "name": "Found", "uri": uri}
 
     def start(self) -> None:
         self._thread.start()

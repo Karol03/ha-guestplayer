@@ -1,7 +1,9 @@
 import json
+from unittest.mock import Mock
 
 import pytest
 from app import core, guest_app
+from app.api.v1 import invitation
 from app.services.access_tokens import redemption_limiter
 from fastapi.testclient import TestClient
 
@@ -84,8 +86,10 @@ def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
         assert db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == before
 
 
-def test_repeated_failures_are_rate_limited(make_invitation) -> None:
+def test_malformed_tokens_skip_database_and_still_count_as_failures(make_invitation, monkeypatch) -> None:
     _, valid = make_invitation()
+    connect = Mock()
+    monkeypatch.setattr(invitation, "connect", connect)
     with TestClient(guest_app.app, base_url="https://testserver") as client:
         for _ in range(redemption_limiter.max_failures):
             assert _redeem(client, "wrong").status_code == 404
@@ -93,6 +97,7 @@ def test_repeated_failures_are_rate_limited(make_invitation) -> None:
         assert limited.status_code == 404
         assert int(limited.headers["retry-after"]) >= 1
         assert "set-cookie" not in limited.headers
+    connect.assert_not_called()
 
 
 def test_redeeming_again_with_valid_cookie_does_not_consume_use(make_invitation) -> None:

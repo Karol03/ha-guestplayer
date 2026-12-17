@@ -1,9 +1,32 @@
+from unittest.mock import Mock
+
+import pytest
+from app.auth import session
 from app.services.access_tokens import (
     FailureLimiter,
     generate_device_key,
     generate_token,
     hash_token,
 )
+
+
+@pytest.mark.parametrize("token", [None, "", "too-short", "+" + "A" * 85, "A" * 85 + "B", "A" * 86 + "=="])
+def test_identify_skips_database_for_missing_or_malformed_token(monkeypatch, token) -> None:
+    connect = Mock()
+    monkeypatch.setattr(session, "connect", connect)
+    assert session.identify(token) is None
+    connect.assert_not_called()
+
+
+def test_identify_checks_a_well_formed_token_in_database(monkeypatch) -> None:
+    token = generate_token()
+    connect = Mock()
+    verify = Mock(return_value=None)
+    monkeypatch.setattr(session, "connect", connect)
+    monkeypatch.setattr(session, "verify_access_token", verify)
+    assert session.identify(token) is None
+    verify.assert_called_once_with(connect.return_value, token)
+    connect.return_value.close.assert_called_once()
 
 
 def test_token_is_64_random_bytes_and_hash_is_sha256_hex() -> None:

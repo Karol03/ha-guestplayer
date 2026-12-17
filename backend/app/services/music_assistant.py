@@ -39,6 +39,8 @@ MA_COMMANDS = {
     "group_volume": "players/cmd/group_volume",
     "group_mute": "players/cmd/group_volume_mute",
     "search": "music/search",
+    "album_tracks": "music/albums/album_tracks",
+    "playlist_tracks": "music/playlists/playlist_tracks",
 }
 
 STATUS_UNCONFIGURED = "unconfigured"
@@ -61,6 +63,14 @@ class MusicAssistantError(Exception):
 
 class MusicAssistantUnavailable(MusicAssistantError):
     """There is no live, authenticated connection."""
+
+
+class MusicAssistantCommandRejected(MusicAssistantError):
+    """MA returned a terminal error response."""
+
+
+class MusicAssistantPartialResult(MusicAssistantError):
+    """The response is a stream, not a complete result."""
 
 
 def normalize_ws_url(raw: str) -> str | None:
@@ -227,7 +237,7 @@ class MusicAssistantClient:
                 if self._server_schema is None or self._server_schema >= AUTH_SCHEMA_VERSION:
                     try:
                         await self._request(ws, MA_COMMANDS["auth"], {"token": self.options.token}, None)
-                    except _CommandRejected as exc:
+                    except MusicAssistantCommandRejected as exc:
                         raise _AuthFailed("authentication rejected") from exc
                 self._ws = ws
                 self.last_synced_at = datetime.now(UTC).isoformat()
@@ -260,7 +270,10 @@ class MusicAssistantClient:
                 future = self._pending.get(str(message_id))
                 if future and not future.done():
                     if "error_code" in message:
-                        future.set_exception(_CommandRejected(str(message.get("details", "command failed"))))
+                        future.set_exception(
+                            MusicAssistantCommandRejected(str(message.get("details", "command failed"))))
+                    elif message.get("partial") is True:
+                        future.set_exception(MusicAssistantPartialResult("incomplete music assistant result"))
                     else:
                         future.set_result(message.get("result"))
             elif "event" in message:
@@ -336,10 +349,6 @@ class MusicAssistantClient:
             if not future.done():
                 future.set_exception(MusicAssistantUnavailable("music assistant connection lost"))
         self._pending.clear()
-
-
-class _CommandRejected(MusicAssistantError):
-    pass
 
 
 class _AuthFailed(MusicAssistantError):

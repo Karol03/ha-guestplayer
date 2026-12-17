@@ -16,6 +16,7 @@ from app.services.music_assistant import (
     STATUS_CONNECTED,
     STATUS_UNAVAILABLE,
     STATUS_UNCONFIGURED,
+    MusicAssistantError,
 )
 
 VALID_PARAMS = {
@@ -30,9 +31,16 @@ class StubClient:
         self.status = status
         self.calls: list[tuple[str, dict]] = []
         self.last_synced_at = None
+        self.items = []
 
     async def request(self, command, args=None, timeout=None):
         self.calls.append((command, args))
+        if command == MA_COMMANDS["queue"]:
+            return {"queue_id": args["queue_id"], "items": len(self.items)}
+        if command == MA_COMMANDS["queue_items"]:
+            return self.items[args["offset"]:args["offset"] + args["limit"]]
+        if command == MA_COMMANDS["play_media"]:
+            self.items.append({"queue_item_id": f"added-{len(self.items)}"})
         return {} if command == MA_COMMANDS["search"] else []
 
 
@@ -67,7 +75,9 @@ def test_action_needs_exactly_its_privilege(action, required) -> None:
     if action == "add_to_queue":
         proxy.offer("d", [params["uri"]])
     assert asyncio.run(proxy.perform(device(required), action, params)).applied is True
-    assert len(stub.calls) == 1
+    mutations = [command for command, _ in stub.calls
+                 if command not in (MA_COMMANDS["queue"], MA_COMMANDS["queue_items"])]
+    assert len(mutations) == 1
 
 
 def test_unavailable_for_authorized_and_silent_when_unconfigured() -> None:
@@ -147,7 +157,94 @@ def test_add_to_queue_accepts_only_uris_search_offered_to_the_same_device() -> N
     proxy.offer("d", ["library://track/1", "builtin://track/http://evil/x"])
     assert asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params)).applied is True
     assert not proxy.was_offered("d", "builtin://track/http://evil/x")
-    assert len(stub.calls) == 1
+    assert [command for command, _ in stub.calls].count(MA_COMMANDS["play_media"]) == 1
+
+
+def test_concurrent_queue_adds_cannot_take_the_same_slot() -> None:
+    async def scenario():
+        proxy, stub = make_proxy()
+        stub.items = [{"queue_item_id": f"entry-{i}"} for i in range(99)]
+        entered, release = asyncio.Event(), asyncio.Event()
+        original_request = stub.request
+
+        async def request(command, args=None, timeout=None):
+            if command == MA_COMMANDS["play_media"]:
+                entered.set()
+                await release.wait()
+            return await original_request(command, args, timeout)
+
+        stub.request = request
+        params = VALID_PARAMS["add_to_queue"]
+        first, second = device("queue_add"), {**device("queue_add"), "device_id": "d2"}
+        for guest in (first, second):
+            proxy.offer(guest["device_id"], [params["uri"]])
+        one = asyncio.create_task(proxy.perform(first, "add_to_queue", params))
+        await asyncio.wait_for(entered.wait(), 1)
+        two = asyncio.create_task(proxy.perform(second, "add_to_queue", params))
+        await asyncio.sleep(0)
+        release.set()
+        accepted, denied = await asyncio.wait_for(asyncio.gather(one, two), 1)
+        assert accepted.applied and denied.status == "queue_full"
+        assert len(stub.items) == 100
+
+    asyncio.run(scenario())
+
+
+def test_indeterminate_add_keeps_reserved_capacity_after_reconnect() -> None:
+    async def scenario():
+        proxy, stub = make_proxy()
+        stub.items = [{"queue_item_id": f"entry-{i}"} for i in range(99)]
+        original_request = stub.request
+        attempted = 0
+
+        async def request(command, args=None, timeout=None):
+            nonlocal attempted
+            if command == MA_COMMANDS["play_media"]:
+                attempted += 1
+                raise MusicAssistantError("timeout")
+            return await original_request(command, args, timeout)
+
+        stub.request = request
+        params = VALID_PARAMS["add_to_queue"]
+        guest = device("queue_add")
+        proxy.offer(guest["device_id"], [params["uri"]])
+        assert (await proxy.perform(guest, "add_to_queue", params)).status == "error"
+        await proxy._on_status(STATUS_UNAVAILABLE)
+        proxy.player = {"player_id": "p1"}  # restored by the next MA resync
+        assert (await proxy.perform(guest, "add_to_queue", params)).status == "queue_full"
+        assert attempted == 1
+
+    asyncio.run(scenario())
+
+
+def test_acknowledged_add_is_attributed_after_reconnect(monkeypatch) -> None:
+    monkeypatch.setattr("app.services.ma_proxy.MAX_PENDING_DEVICE_ITEMS", 1)
+
+    async def scenario():
+        proxy, stub = make_proxy()
+        original_request = stub.request
+        read_failed = False
+
+        async def request(command, args=None, timeout=None):
+            nonlocal read_failed
+            if command == MA_COMMANDS["queue"] and stub.items and not read_failed:
+                read_failed = True
+                raise MusicAssistantError("post-write read failed")
+            return await original_request(command, args, timeout)
+
+        stub.request = request
+        params = VALID_PARAMS["add_to_queue"]
+        guest, other = device("queue_add"), {**device("queue_add"), "device_id": "d2"}
+        for participant in (guest, other):
+            proxy.offer(participant["device_id"], [params["uri"]])
+        assert (await proxy.perform(guest, "add_to_queue", params)).applied
+        assert read_failed
+        await proxy._on_status(STATUS_UNAVAILABLE)
+        proxy.player = {"player_id": "p1"}
+        assert (await proxy.perform(guest, "add_to_queue", params)).status == "device_queue_limit"
+        assert (await proxy.perform(other, "add_to_queue", params)).applied
+
+    asyncio.run(scenario())
 
 
 def test_actions_and_searches_are_limited_per_device() -> None:

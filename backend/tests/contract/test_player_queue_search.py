@@ -99,8 +99,8 @@ def test_search_offers_tracks_and_playlists_but_not_artists_for_queueing(fake_ma
             else:
                 assert result.json()["applied"] is True
     assert fake_ma.commands_named("player_queues/play_media") == [
-        {"queue_id": "p1", "media": found[category][0]["uri"], "option": "add"}
-        for category in ("tracks", "playlists")
+        {"queue_id": "p1", "media": found["tracks"][0]["uri"], "option": "add"},
+        {"queue_id": "p1", "media": ["library://track/4", "library://track/5"], "option": "add"},
     ]
 
 
@@ -118,8 +118,8 @@ def test_queue_search_and_operations(fake_ma, issue_access) -> None:
                                json={"action": action, "params": params or {}}).json()
 
         assert act("add_to_queue", {"uri": "library://track/1", "mode": "next"})["applied"] is True
-        assert act("remove_item", {"queue_item_id": "a"})["applied"] is True
         assert act("move_item", {"queue_item_id": "a", "new_position": 1})["applied"] is True
+        assert act("remove_item", {"queue_item_id": "a"})["applied"] is True
         assert act("clear_queue")["applied"] is True
         assert act("move_item", {"queue_item_id": "missing", "new_position": 0})["status"] == "error"
     assert fake_ma.commands_named("player_queues/play_media") == [
@@ -128,3 +128,30 @@ def test_queue_search_and_operations(fake_ma, issue_access) -> None:
     assert fake_ma.commands_named("player_queues/move_item") == [
         {"queue_id": "p1", "queue_item_id": "a", "pos_shift": 1}]
     assert len(fake_ma.commands_named("player_queues/clear")) == 1
+
+
+@pytest.mark.parametrize(("category", "mode", "uri", "partial"), [
+    ("albums", "next", "library://album/3", False),
+    ("playlists", "end", "library://playlist/4", True),
+])
+def test_oversized_collections_are_not_queued(fake_ma, issue_access, monkeypatch, category, mode, uri, partial) -> None:
+    fake_ma.album_tracks = [{"uri": "library://track/1"}] * 21
+    original_reply = fake_ma._reply
+
+    def reply(message):
+        response = original_reply(message)
+        if partial and message["command"] == "music/playlists/playlist_tracks":
+            response.update(partial=True, result=[{"uri": "library://track/1"}] * 500)
+        return response
+
+    monkeypatch.setattr(fake_ma, "_reply", reply)
+    headers = issue_access(["search", "queue_add"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        result = client.get("/api/v1/player/search?q=mixed+search", headers=headers).json()
+        assert result[category][0]["uri"] == uri
+        denied = client.post("/api/v1/player/actions", headers=headers, json={
+            "action": "add_to_queue", "params": {"uri": uri, "mode": mode},
+        }).json()
+        assert (denied["applied"], denied["status"]) == (False, "queue_add_limit")
+    assert fake_ma.commands_named("player_queues/play_media") == []

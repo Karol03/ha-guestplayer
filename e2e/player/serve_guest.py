@@ -21,20 +21,19 @@ class PlayerMusicAssistant(FakeMusicAssistant):
     async def _handle_command(self, ws, message: dict) -> None:
         command, args = message["command"], message.get("args", {})
         if command == "music/search" and args.get("search_query") == QUERY:
-            await self._set_polish_item(queued=False)
+            items = [item for item in self.items if item["queue_item_id"] != QUEUE_ITEM_ID]
+            if items != self.items:
+                self.items = items
+                await self._broadcast("queue_items_updated", object_id="p1")
         await super()._handle_command(ws, message)
         if command == "player_queues/play_media" and args.get("media") == URI:
-            await self._set_polish_item(queued=True)
-
-    async def _set_polish_item(self, *, queued: bool) -> None:
-        items = [item for item in self.items if item["queue_item_id"] != QUEUE_ITEM_ID]
-        if queued:
-            items.append({"queue_item_id": QUEUE_ITEM_ID, "name": "Gęślą przez Łódź",
-                          "media_item": {"artists": [ARTIST]}})
-        if items != self.items:
-            self.items = items
             await self._broadcast("queue_items_updated", object_id="p1")
 
+    def _make_added_item(self, uri: str) -> dict:
+        if uri == URI:
+            return {"queue_item_id": QUEUE_ITEM_ID, "name": "Gęślą przez Łódź",
+                    "media_item": {"artists": [ARTIST]}}
+        return super()._make_added_item(uri)
 
 if __name__ == "__main__":
     fake = PlayerMusicAssistant()

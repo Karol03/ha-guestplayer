@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.auth.session import has_privilege
@@ -17,8 +18,10 @@ from app.services.music_assistant import (
     STATUS_CONNECTED,
     STATUS_UNCONFIGURED,
     MusicAssistantClient,
+    MusicAssistantCommandRejected,
     MusicAssistantError,
     MusicAssistantOptions,
+    MusicAssistantPartialResult,
     MusicAssistantUnavailable,
 )
 from app.services.rate_limit import RateLimited, SlidingWindowLimiter
@@ -35,6 +38,9 @@ ACTION_PRIVILEGES = {
 }
 PLAYER_ACTIONS = tuple(ACTION_PRIVILEGES)
 QUEUE_LIMIT = 200
+MAX_PENDING_QUEUE_ITEMS = 100
+MAX_ITEMS_PER_ADD = 20
+MAX_PENDING_DEVICE_ITEMS = 40
 SEARCH_LIMIT = 10
 # Per device: Music Assistant searches hit external providers, so they are limited harder.
 SEARCHES_PER_MINUTE = 20
@@ -55,7 +61,7 @@ class InvalidParams(ValueError):
 # never raw stream URLs or local paths that Music Assistant would also happily play.
 _MEDIA_URI = re.compile(
     r"^(?P<provider>[a-z0-9_]+(?:--[A-Za-z0-9_]+)?)://"
-    r"(?:track|album|playlist|artist|radio|audiobook|podcast|podcast_episode)/\S+$")
+    r"(?P<media_type>track|album|playlist|artist|radio|audiobook|podcast|podcast_episode)/(?P<item_id>\S+)$")
 # "builtin" and "url" items carry a raw URL or local path as their item id.
 _BLOCKED_PROVIDERS = {"http", "https", "file", "ftp", "rtsp", "rtmp", "data", "builtin", "url"}
 
@@ -80,6 +86,29 @@ class ActionResult:
 
 NOOP = ActionResult(False, "ok")
 COOLING_DOWN = ActionResult(False, "rate_limited", "wait a moment before the next action")
+ADD_LIMIT = ActionResult(False, "queue_add_limit", "too many tracks in one add")
+QUEUE_FULL = ActionResult(False, "queue_full", "the queue has no room for these tracks")
+DEVICE_QUEUE_LIMIT = ActionResult(False, "device_queue_limit", "this device has too many tracks waiting")
+MEDIA_UNAVAILABLE = ActionResult(False, "queue_media_unavailable", "could not verify the tracks to add")
+
+
+@dataclass
+class QueueAdmission:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    owners: dict[str, str] = field(default_factory=dict)
+    uncertain: dict[str, int] = field(default_factory=dict)
+    completed: tuple[str, set[str]] | None = None
+
+    def reconcile(self, pending: set[str], *, empty: bool) -> None:
+        if empty:
+            self.owners.clear()
+        if self.completed is not None:
+            device_id, before = self.completed
+            # MA does not return the new IDs. Charge every new pending ID rather than
+            # risk undercounting when another MA client also changes the queue.
+            for item_id in pending - before:
+                self.owners.setdefault(item_id, device_id)
+            self.completed = None
 
 
 
@@ -217,6 +246,7 @@ class MusicAssistantProxy:
         self.queue_state: dict[str, Any] = {}
         self.queue_items: list[dict[str, Any]] = []
         self._cached_items_key = _queue_items_key(self.queue_state)
+        self._queue_admissions: dict[str, QueueAdmission] = {}
         self.position_at: float = 0.0
         self.subscribers: list[Subscriber] = []
         # device id -> {uri: monotonic time search returned it}
@@ -233,6 +263,7 @@ class MusicAssistantProxy:
     async def start(self, options: MusicAssistantOptions | None = None,
                     client: MusicAssistantClient | None = None) -> None:
         await self.stop()
+        self._queue_admissions.clear()
         self.client = client or MusicAssistantClient(options or MusicAssistantOptions.from_env())
         self.client.on_event = self._on_event
         self.client.on_status = self._on_status
@@ -524,6 +555,116 @@ class MusicAssistantProxy:
         self._prune_offered(time.monotonic())
         return uri in self._offered.get(device_id, {})
 
+    async def _resolve_queue_media(self, uri: str) -> list[str] | ActionResult:
+        match = _MEDIA_URI.fullmatch(uri)
+        if match is None:
+            return MEDIA_UNAVAILABLE
+        media_type = match["media_type"]
+        if media_type == "track":
+            return [uri]
+        if media_type not in ("album", "playlist"):
+            return MEDIA_UNAVAILABLE
+        try:
+            tracks = await self.client.request(MA_COMMANDS[f"{media_type}_tracks"], {
+                "provider_instance_id_or_domain": match["provider"], "item_id": match["item_id"],
+            })
+        except MusicAssistantPartialResult:
+            return ADD_LIMIT
+        except MusicAssistantCommandRejected:
+            return MEDIA_UNAVAILABLE
+        if not isinstance(tracks, list) or not tracks:
+            return MEDIA_UNAVAILABLE
+        if len(tracks) > MAX_ITEMS_PER_ADD:
+            return ADD_LIMIT
+        uris = []
+        for track in tracks:
+            track_uri = track.get("uri") if isinstance(track, dict) else None
+            candidate = _MEDIA_URI.fullmatch(track_uri) if isinstance(track_uri, str) else None
+            if candidate is None or candidate["media_type"] != "track" or not is_library_uri(track_uri):
+                return MEDIA_UNAVAILABLE
+            uris.append(track_uri)
+        return uris
+
+    async def _pending_queue_ids(self, queue_id: str) -> tuple[set[str], bool] | None:
+        args = {"queue_id": queue_id}
+        state = await self.client.request(MA_COMMANDS["queue"], args)
+        if not isinstance(state, dict) or state.get("queue_id") != queue_id:
+            raise MusicAssistantError("missing queue state")
+        offset, revision = _queue_items_key(state)
+        total = state.get("items")
+        index = state.get("current_index")
+        if (type(total) is not int or total < 0
+                or index is not None and (type(index) is not int or index < 0 or index >= total)):
+            raise MusicAssistantError("missing queue size")
+        count = total - offset
+        if count > MAX_PENDING_QUEUE_ITEMS:
+            return None
+        if not count:
+            return set(), total == 0
+        items = await self.client.request(MA_COMMANDS["queue_items"], {
+            **args, "limit": MAX_PENDING_QUEUE_ITEMS + 1, "offset": offset,
+        })
+        latest = await self.client.request(MA_COMMANDS["queue"], args)
+        if (not isinstance(latest, dict) or latest.get("queue_id") != queue_id
+                or latest.get("items") != total or _queue_items_key(latest) != (offset, revision)
+                or not isinstance(items, list) or len(items) != count):
+            raise MusicAssistantError("queue changed during admission check")
+        ids = {item["queue_item_id"] for item in items if isinstance(item, dict)
+               and isinstance(item.get("queue_item_id"), str) and item["queue_item_id"]}
+        if len(ids) != count:
+            raise MusicAssistantError("missing or duplicate queue item IDs")
+        return ids, False
+
+    async def _add_to_queue(self, device_id: str, params: dict[str, Any]) -> ActionResult:
+        queue_id = self.player["player_id"]
+        media = await self._resolve_queue_media(params["uri"])
+        if isinstance(media, ActionResult):
+            return media
+        admission = self._queue_admissions.setdefault(queue_id, QueueAdmission())
+        async with admission.lock:
+            snapshot = await self._pending_queue_ids(queue_id)
+            if snapshot is None:
+                return QUEUE_FULL
+            pending, empty = snapshot
+            admission.reconcile(pending, empty=empty)
+            count = len(media)
+            if len(pending) + sum(admission.uncertain.values()) + count > MAX_PENDING_QUEUE_ITEMS:
+                return QUEUE_FULL
+            owned = sum(admission.owners.get(item_id) == device_id for item_id in pending)
+            reserved = admission.uncertain.get(device_id, 0)
+            if owned + reserved + count > MAX_PENDING_DEVICE_ITEMS:
+                return DEVICE_QUEUE_LIMIT
+            if self.player is None or self.player["player_id"] != queue_id:
+                raise MusicAssistantUnavailable("selected player changed")
+            # A timeout/disconnect does not prove the write was cancelled upstream.
+            admission.uncertain[device_id] = reserved + count
+            try:
+                await self.client.request(MA_COMMANDS["play_media"], {
+                    "queue_id": queue_id,
+                    "media": media[0] if media == [params["uri"]] else media,
+                    "option": "next" if params["mode"] == "next" else "add",
+                })
+            except MusicAssistantCommandRejected:
+                self._settle_add(admission, device_id, reserved, pending)
+                raise
+            self._settle_add(admission, device_id, reserved, pending)
+            try:
+                updated = await self._pending_queue_ids(queue_id)
+            except MusicAssistantError:
+                logger.info("queue add acknowledged; deferring queue reconciliation")
+            else:
+                if updated is not None:
+                    admission.reconcile(updated[0], empty=updated[1])
+        return ActionResult(True)
+
+    @staticmethod
+    def _settle_add(admission: QueueAdmission, device_id: str, reserved: int, pending: set[str]) -> None:
+        if reserved:
+            admission.uncertain[device_id] = reserved
+        else:
+            del admission.uncertain[device_id]
+        admission.completed = device_id, pending
+
     # actions
     async def perform(self, device: dict[str, Any] | None, action: str,
                       params: dict[str, Any]) -> ActionResult:
@@ -539,6 +680,10 @@ class MusicAssistantProxy:
         if self.status != STATUS_CONNECTED or self.player is None:
             return ActionResult(False, "unavailable", "playback is unavailable")
         try:
+            if action == "add_to_queue":
+                result = await self._add_to_queue(device["device_id"], params)
+                logger.info("action %s: %s", action, result.status)
+                return result
             command, args = self._build(action, params)
             # Music Assistant interprets a zero shift as "move next", not a no-op.
             if action == "move_item" and args["pos_shift"] == 0:
@@ -579,9 +724,6 @@ class MusicAssistantProxy:
         if action == "mute":
             return (MA_COMMANDS["group_mute" if grouped else "mute"],
                     {"player_id": player_id, "muted": params["muted"]})
-        if action == "add_to_queue":
-            option = "next" if params["mode"] == "next" else "add"
-            return MA_COMMANDS["play_media"], {**queue, "media": params["uri"], "option": option}
         if action == "remove_item":
             return MA_COMMANDS["delete_item"], {**queue, "item_id_or_index": params["queue_item_id"]}
         items = self._upcoming_items()

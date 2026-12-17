@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,6 +11,8 @@ from app.services.access_tokens import hash_token
 
 COOKIE_NAME = "gp_access"
 LAST_SEEN_INTERVAL_SECONDS = 60
+# Canonical unpadded URL-safe Base64 for the 64 bytes emitted by generate_token().
+_ACCESS_TOKEN = re.compile(r"[A-Za-z0-9_-]{85}[AQgw]")
 
 
 def verify_access_token(db, raw_token: str | None) -> dict[str, Any] | None:
@@ -61,6 +64,8 @@ def _touch_last_seen(db, device_id: str, last_seen_at: str | None, current: date
 
 
 def identify(raw_token: str | None) -> dict[str, Any] | None:
+    if not raw_token or not _ACCESS_TOKEN.fullmatch(raw_token):
+        return None
     db = connect()
     try:
         return verify_access_token(db, raw_token)

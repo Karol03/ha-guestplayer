@@ -1,3 +1,5 @@
+import base64
+import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -45,7 +47,7 @@ def _reset_limiter():
 def create_invitation_row(db, privileges=(), usage_limit=1, start_offset=-60, end_offset=3600):
     now = datetime.now(UTC)
     invitation_id = str(uuid4())
-    token = generate_token()
+    token = base64.b64encode(secrets.token_bytes(64)).decode("ascii")
     db.execute(
         "INSERT INTO invitations(id, token, start_at, end_at, usage_count, usage_limit, active, created_at) "
         "VALUES(?,?,?,?,0,?,1,?)",

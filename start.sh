@@ -66,7 +66,7 @@ fi
 # WebSocket messages are refused before they are buffered.
 "${backend[@]}" uvicorn app.guest_app:app --host 127.0.0.1 --port 9000 \
     --proxy-headers --forwarded-allow-ips 127.0.0.1 \
-    --no-access-log --ws-max-size 16384 &
+    --no-access-log --ws-max-size 16384 --limit-concurrency 320 &
 PLAYER_PID=$!
 
 # Admin app: HA ingress only; it never needs the Music Assistant credentials.

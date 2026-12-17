@@ -81,10 +81,11 @@ def test_migration_0007_hashes_stored_invitation_tokens(tmp_path: Path, monkeypa
 
 def test_migration_0009_updates_existing_invitations_and_devices(tmp_path: Path, monkeypatch) -> None:
     from app.auth.session import identify
-    from app.services.access_tokens import hash_token
+    from app.services.access_tokens import generate_token, hash_token
     from conftest import create_invitation_row
 
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    token = generate_token()
     with monkeypatch.context() as legacy:
         legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:8])
         core.run_migrations()
@@ -93,7 +94,7 @@ def test_migration_0009_updates_existing_invitations_and_devices(tmp_path: Path,
             read_only, _ = create_invitation_row(db, ["volume", "queue_visibility"])
             db.execute(
                 "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
-                "VALUES('d','Guest','key',?,1,'now',?)", (invitation_id, hash_token("device-token"))
+                "VALUES('d','Guest','key',?,1,'now',?)", (invitation_id, hash_token(token))
             )
 
     core.run_migrations()
@@ -101,7 +102,7 @@ def test_migration_0009_updates_existing_invitations_and_devices(tmp_path: Path,
         assert {row[0] for row in db.execute(
             "SELECT privilege FROM invitation_privileges WHERE invitation_id=?", (read_only,)
         )} == {"volume", "queue_visibility"}
-    device = identify("device-token")
+    device = identify(token)
     assert device is not None
     assert set(device["privileges"]) == {
         "playback_control", "track_navigation", "seek", "search", "queue_add", "queue_edit", "queue_clear",
@@ -110,11 +111,12 @@ def test_migration_0009_updates_existing_invitations_and_devices(tmp_path: Path,
 
 def test_migration_0010_preserves_existing_invited_device(tmp_path: Path, monkeypatch) -> None:
     from app.auth.session import identify
-    from app.services.access_tokens import hash_token
+    from app.services.access_tokens import generate_token, hash_token
     from conftest import create_invitation_row
 
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
     stamp = "2026-12-17T09:05:00+00:00"
+    token = generate_token()
     with monkeypatch.context() as legacy:
         legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:9])
         core.run_migrations()
@@ -123,7 +125,7 @@ def test_migration_0010_preserves_existing_invited_device(tmp_path: Path, monkey
             db.execute(
                 "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
                 "VALUES('d','Guest','key',?,1,?,?)",
-                (invitation_id, stamp, hash_token("device-token")),
+                (invitation_id, stamp, hash_token(token)),
             )
 
     core.run_migrations()
@@ -132,5 +134,5 @@ def test_migration_0010_preserves_existing_invited_device(tmp_path: Path, monkey
             "SELECT name, key, invitation_id, created_at, device_summary FROM devices WHERE id='d'"
         ).fetchone()
         assert tuple(row) == ("Guest", "key", invitation_id, stamp, None)
-    device = identify("device-token")
+    device = identify(token)
     assert device is not None and device["device_id"] == "d"
