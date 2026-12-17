@@ -62,6 +62,6 @@ export function PlayerPage() {
     {can(privileges, "search") && <SearchAdd canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
     {can(privileges, "queue_visibility")
       ? <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />
-      : can(privileges, "queue_clear") && <button disabled={disabled} onClick={() => onAction("clear_queue")}>Clear queue</button>}
+      : can(privileges, "queue_clear") && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>Clear queue</button>}
   </main>;
 }

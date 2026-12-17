@@ -23,6 +23,7 @@ with main.connect() as db:
         ("e2e-expired", "e2e-expired-token", now - timedelta(hours=2), now - timedelta(hours=1), 0, 4, 1),
         ("e2e-exhausted", "e2e-exhausted-token", now - timedelta(minutes=5), now + timedelta(hours=2), 1, 1, 1),
         ("e2e-manual", "e2e-manual-token", now - timedelta(minutes=5), now + timedelta(hours=2), 0, 4, 0),
+        ("e2e-delete", "e2e-delete-token", now - timedelta(minutes=5), now + timedelta(hours=2), 1, 4, 1),
     ]
     for invitation_id, token, start, end, usage_count, usage_limit, active in invitations:
         db.execute(
@@ -31,9 +32,9 @@ with main.connect() as db:
             (invitation_id, hash_token(token), start.isoformat(), end.isoformat(), usage_count, usage_limit,
              active, None if active else now.isoformat(), now.isoformat()),
         )
-    db.execute(
+    db.executemany(
         "INSERT INTO invitation_privileges(invitation_id, privilege) VALUES(?, ?)",
-        ("e2e-active", "volume"),
+        [("e2e-active", "volume"), ("e2e-delete", "seek")],
     )
     privilege_sets = {
         "e2e-full": PRIVILEGES,
@@ -56,6 +57,8 @@ with main.connect() as db:
         [
             (str(uuid4()), "E2E Active Device", "e2e-active-device-key", "e2e-active", 1, now_iso, None,
              hash_token("e2e-active-device-token"), now_iso),
+            (str(uuid4()), "E2E Deletion Device", "e2e-delete-device-key", "e2e-delete", 1, now_iso, None,
+             hash_token("e2e-delete-device-token"), now_iso),
             *[(str(uuid4()), f"{invitation_id} device", f"{invitation_id}-device-key", invitation_id, 1, now_iso, None,
                hash_token(f"{invitation_id}-device-token"), now_iso) for invitation_id in privilege_sets],
             (str(uuid4()), "E2E Inactive Device", "e2e-inactive-device-key", "e2e-active", 0, now_iso, now_iso,

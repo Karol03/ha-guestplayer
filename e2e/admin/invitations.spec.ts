@@ -46,15 +46,20 @@ test("admin can deactivate a device and access is denied afterward", async ({ pa
 test("admin can review invitation states and deactivate an active invitation", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
   const invitationSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Invitations" }) });
-  await expect(invitationSection.locator(".status-active")).toHaveCount(1);
-  expect(await invitationSection.locator(".status-inactive").count()).toBeGreaterThanOrEqual(3);
-  await expect(invitationSection).toContainText("1 / 1");
-  await expect(invitationSection).toContainText("0 / 4");
+  const exhaustedRow = invitationSection.getByRole("row").filter({ hasText: "1 / 1" });
+  await expect(exhaustedRow.locator(".status-inactive")).toBeVisible();
 
-  const activeRow = invitationSection.locator("tbody tr").filter({ has: page.locator(".status-active") });
+  const activeRow = invitationSection.getByRole("row").filter({
+    has: page.getByRole("cell", { name: "seek", exact: true }),
+  });
+  const deviceRow = page.getByRole("row", { name: /E2E Deletion Device/ });
+  await expect(activeRow.locator(".status-active")).toBeVisible();
+  await expect(deviceRow).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await activeRow.getByRole("button", { name: "Deactivate" }).click();
-  await expect(invitationSection.locator(".status-active")).toHaveCount(0);
+  await expect(activeRow).toHaveCount(0);
+  await expect(deviceRow).toHaveCount(0);
+  await expect(exhaustedRow).toBeVisible();
 });
 
 test("admin rejects invalid invitation date and usage boundaries", async ({ page }) => {

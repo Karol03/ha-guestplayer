@@ -7,8 +7,12 @@ guest application stores) and has no guest player routes.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
+import sqlite3
+from contextlib import closing, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +33,10 @@ from app.core import (
     wait_for_schema,
 )
 from app.db.backup import backup_database
+from app.services.invitations import purge_invitations
+
+INVITATION_CLEANUP_INTERVAL_SECONDS = 60
+logger = logging.getLogger(__name__)
 
 
 class AdminConfig(BaseModel):
@@ -39,9 +47,33 @@ class AdminConfig(BaseModel):
 app = create_app("GuestPlayer Admin")
 
 
+def clean_up_invitations() -> None:
+    with closing(connect()) as db, db:
+        purge_invitations(db, datetime.now(UTC))
+
+
+async def invitation_cleanup_loop() -> None:
+    while True:
+        await asyncio.sleep(INVITATION_CLEANUP_INTERVAL_SECONDS)
+        try:
+            await asyncio.to_thread(clean_up_invitations)
+        except sqlite3.Error:
+            logger.exception("Invitation cleanup failed")
+
+
 @app.on_event("startup")
 async def startup() -> None:
     await asyncio.to_thread(wait_for_schema)
+    await asyncio.to_thread(clean_up_invitations)
+    app.state.invitation_cleanup = asyncio.create_task(invitation_cleanup_loop())
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    task = app.state.invitation_cleanup
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
 @app.get("/api/v1/admin/config", dependencies=[Depends(admin_access)])

@@ -102,15 +102,23 @@ def list_invitations(db, current: datetime) -> list[dict[str, Any]]:
 
 
 def deactivate_invitation(db, invitation_id: str) -> dict[str, str]:
-    row = db.execute("SELECT id FROM invitations WHERE id=?", (invitation_id,)).fetchone()
-    if not row:
+    if not _delete_invitations(db, "id=?", (invitation_id,)):
         raise HTTPException(404, "invitation not found")
-    db.execute(
-        "UPDATE invitations SET active=0, deactivated_at=COALESCE(deactivated_at, ?) "
-        "WHERE id=?",
-        (datetime.now(UTC).isoformat(), invitation_id),
-    )
     return {"status": "deactivated", "invitation_id": invitation_id}
+
+
+def purge_invitations(db, current: datetime) -> None:
+    _delete_invitations(db, "active=0 OR end_at<=?", (_iso(current),))
+
+
+def _delete_invitations(db, condition: str, params: tuple[str, ...]) -> int:
+    # The first DELETE acquires the write lock before a concurrent redemption can add a device.
+    db.execute(
+        "DELETE FROM devices WHERE invitation_id IN "
+        f"(SELECT id FROM invitations WHERE {condition})",
+        params,
+    )
+    return db.execute(f"DELETE FROM invitations WHERE {condition}", params).rowcount
 
 
 def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int,

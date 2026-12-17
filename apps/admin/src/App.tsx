@@ -56,7 +56,7 @@ export function App() {
     }
   }
   async function handleInvitationDeactivate(invitation: AdminInvitation) {
-    if (!window.confirm("Deactivate this invitation?")) return;
+    if (!window.confirm("Deactivate and permanently delete this invitation and all devices that joined through it?")) return;
     setBusyId(invitation.id);
     try {
       await deactivateInvitation(invitation.id);

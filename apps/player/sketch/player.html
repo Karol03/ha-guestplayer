@@ -1,7 +1,19 @@
 <!doctype html><html lang="pl"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Angel — odtwarzacz demonstracyjny</title>
-<style>#queue {overflow:hidden}
+<style>#results,#queue {overflow:hidden}
+:is(#results,#queue):has(>li:nth-child(9)),
+:is(#results,#queue).scrollable {
+  max-height:var(--eight-rows,520px);
+  overflow-y:auto;
+  scrollbar-width:thin;
+  scrollbar-color:var(--red) var(--line);
+  scrollbar-gutter:stable;
+}
+:is(#results,#queue)::-webkit-scrollbar {width:6px}
+:is(#results,#queue)::-webkit-scrollbar-thumb {background:var(--red)}
+:is(#results,#queue)::-webkit-scrollbar-track {background:var(--line)}
+
 #queue .song {touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;transition:transform .16s ease-out}
 #queue .swiping {transition:none}
 #queue .armed {color:var(--red);background:#89191918}
@@ -201,7 +213,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <div id="undoBar" hidden><span role="status" id="removed"></span><button id="undo">Cofnij</button></div></main>
 <script>
 const $=id=>document.getElementById(id)
-const catalog=[['angel','Massive Attack',378],['Roads','Portishead',302],['Teardrop','Massive Attack',331],['In the Waiting Line','Zero 7',272],['Glory Box','Portishead',306],['Paradise Circus','Massive Attack',297],['La femme d’argent','Air',428],['Everything in Its Right Place','Radiohead',251]]
+const catalog=[['angel','Massive Attack',378],['Roads','Portishead',302],['Teardrop','Massive Attack',331],['In the Waiting Line','Zero 7',272],['Glory Box','Portishead',306],['Paradise Circus','Massive Attack',297],['La femme d’argent','Air',428],['Everything in Its Right Place','Radiohead',251],['Protection','Massive Attack',470],['Black Milk','Massive Attack',381]]
 let current=catalog[0], list=catalog.slice(1,5), historyList=[], running=true, saved=65
 const pad=n=>String(n).padStart(2,'0'), time=n=>pad(Math.floor(n/60))+':'+pad(n%60)
 function refresh(){
@@ -321,10 +333,33 @@ document.querySelector('form').onsubmit=e=>{
  e.preventDefault()
  const q=$('query').value.trim().toLowerCase()
  const hits=catalog.filter(s=>s.slice(0,2).join(' ').toLowerCase().includes(q))
+ $('results').scrollTop=0
  $('results').replaceChildren(...hits.map((s,i)=>row(s,i,true)))
  $('msg').textContent=hits.length?'':'Brak wyników'
  $('query').blur()
 }
 $('query').oninput=()=>{$('results').replaceChildren();$('msg').textContent=''}
 render();refresh();icon()
+// Uwzględnij zawijanie tytułów, zmianę fontu i obrót telefonu.
+function watchList(box){
+ function measure(){
+  const rows=Array.from(box.children).slice(0,8)
+  const scroll=box.childElementCount>8
+  box.classList.toggle('scrollable',scroll)
+  if(!scroll){box.style.removeProperty('--eight-rows');return}
+  const height=rows.reduce((sum,row)=>sum+row.getBoundingClientRect().height,0)
+  box.style.setProperty('--eight-rows',Math.ceil(height)+'px')
+ }
+ const sizes=new ResizeObserver(measure)
+ function update(){
+  sizes.disconnect()
+  if(box.childElementCount>8)
+   for(const row of Array.from(box.children).slice(0,8))sizes.observe(row)
+  measure()
+ }
+ new MutationObserver(update).observe(box,{childList:true})
+ update()
+}
+watchList($('results'))
+watchList($('queue'))
 </script></body></html>

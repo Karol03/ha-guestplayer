@@ -45,6 +45,8 @@ over HTTP.
   Admin writes through Ingress require `X-GuestPlayer-CSRF: 1`, which the panel sends automatically.
 - The token is re-verified on every page and API call, and every two seconds on open WebSockets,
   so deactivating a device or invitation takes effect almost immediately.
+- Deactivating an invitation deletes it and all devices and access tokens issued through it.
+  Expired invitations and their devices are removed at startup and in a cleanup that runs every minute.
 - Failed redemptions are rate limited per client address (10 failures / 5 minutes); behind a reverse
   proxy set `trusted_proxies` so the limit counts guests, not the proxy.
 - Authorized guests are limited per device: 20 searches and 60 player actions per minute.

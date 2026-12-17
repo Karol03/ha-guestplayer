@@ -1,30 +1,20 @@
+@font-face {
+  font-family: Fraunces;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fraunces-bold.ttf") format("truetype");
+}
+
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  --fg: #17212b;
-  --fg-muted: #4a5868;
-  --bg: #f5f7fa;
-  --surface: #ffffff;
-  --border: #aab4c0;
-  --accent: #0b5cad;
-  --accent-fg: #ffffff;
-  --banner: #fff3cd;
-  --banner-fg: #5c4400;
-  color: var(--fg);
-  background: var(--bg);
+  color-scheme: light;
+  --paper: #e5dad0;
+  --ink: #191614;
+  --red: #891919;
+  --line: #24150840;
+  --cream: #f5ebe1;
+  color: var(--ink);
+  background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.48' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='%23000' opacity='.32' filter='url(%23n)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --fg: #eef2f6;
-    --fg-muted: #b4bfcb;
-    --bg: #11161c;
-    --surface: #1c242d;
-    --border: #5b6876;
-    --accent: #6cb2ff;
-    --accent-fg: #07121f;
-    --banner: #4a3b05;
-    --banner-fg: #ffe9a6;
-  }
-}
+
 * { box-sizing: border-box; }
 body { margin: 0; }

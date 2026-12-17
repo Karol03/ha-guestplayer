@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { can } from "../services/playerApi";
 import type { MaState, Privilege } from "../services/playerApi";
+import { PlayerIcon } from "./PlayerIcon";
 
 interface Props {
   privileges: Privilege[];
@@ -22,25 +24,35 @@ export function PlaybackControls({ privileges, player, disabled, onAction }: Pro
   };
   const navigation = can(privileges, "track_navigation");
   const playback = can(privileges, "playback_control");
+  const canAdjustVolume = can(privileges, "volume");
+  const playing = player?.state === "playing";
   const volume = dragVolume ?? player?.volume ?? 1;
-  return <>
-    {(navigation || playback) && <div aria-label="Playback controls" role="group" className="controls">
-      {navigation && <button disabled={disabled} onClick={() => skip("previous")}>Previous</button>}
-      {playback && <>
-        {player?.state === "playing"
-          ? <button disabled={disabled} onClick={() => onAction("pause")}>Pause</button>
-          : <button disabled={disabled} onClick={() => onAction("play")}>Play</button>}
-        {player?.state !== "idle" && <button disabled={disabled} onClick={() => onAction("stop")}>Stop</button>}
-        <button disabled={disabled} onClick={() => onAction("mute", { muted: !player?.muted })}>{player?.muted ? "Unmute" : "Mute"}</button>
-      </>}
-      {navigation && <button disabled={disabled} onClick={() => skip("next")}>Next</button>}
+  const sliderVolume = Math.min(70, Math.max(1, volume));
+  const hasTransport = navigation || playback;
+  if (!hasTransport && !canAdjustVolume) return null;
+
+  return <div role={hasTransport ? "group" : undefined} aria-label={hasTransport ? "Playback controls" : undefined}>
+    {hasTransport && <div className="transport">
+      {navigation && <button className="previous" aria-label="Previous" disabled={disabled} onClick={() => skip("previous")}><PlayerIcon name="previous" /></button>}
+      {playback && <button className="primary" aria-label={playing ? "Pause" : "Play"} disabled={disabled}
+        onClick={() => onAction(playing ? "pause" : "play")}><PlayerIcon name={playing ? "pause" : "play"} /></button>}
+      {navigation && <button className="next" aria-label="Next" disabled={disabled} onClick={() => skip("next")}><PlayerIcon name="next" /></button>}
     </div>}
-    {can(privileges, "volume") && <label className="volume">
-      <span>Volume {volume}%</span>
-      <input aria-label="Player volume" type="range" min="1" max="70" step="1" disabled={disabled}
-        value={Math.min(70, Math.max(1, volume))}
-        onChange={event => { const volume = Number(event.target.value); setDragVolume(volume); onAction("set_volume", { volume }); }}
-        onPointerUp={() => setDragVolume(null)} onBlur={() => setDragVolume(null)} />
-    </label>}
-  </>;
+    {(playback || canAdjustVolume) && <div className="volume">
+      {playback
+        ? <button aria-label={player?.muted ? "Unmute" : "Mute"} disabled={disabled}
+          onClick={() => onAction("mute", { muted: !player?.muted })}><PlayerIcon name="volume" muted={player?.muted} /></button>
+        : <PlayerIcon name="volume" muted={player?.muted} />}
+      {canAdjustVolume && <label className="volume-slider">
+        <input aria-label="Player volume" type="range" min="1" max="70" step="1" disabled={disabled}
+          style={{ "--percent": `${100 * (sliderVolume - 1) / 69}%` } as CSSProperties}
+          value={sliderVolume}
+          onChange={event => { const volume = Number(event.target.value); setDragVolume(volume); onAction("set_volume", { volume }); }}
+          onPointerUp={() => setDragVolume(null)} onBlur={() => setDragVolume(null)} />
+        <span>{volume}%</span>
+      </label>}
+      {playback && player?.state !== "idle" &&
+        <button className="stop" aria-label="Stop" disabled={disabled} onClick={() => onAction("stop")}><PlayerIcon name="stop" /></button>}
+    </div>}
+  </div>;
 }

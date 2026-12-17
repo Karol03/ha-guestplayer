@@ -54,12 +54,13 @@ test("renders sections in order and toggles play/stop", async () => {
   await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "stop", params: {} }));
 });
 
-test("shows a cover placeholder when a track is playing", async () => {
-  stubApi(ALL);
+test("uses the current track title as the main heading, including long titles", async () => {
+  const title = "Everything in Its Right Place";
+  stubApi(ALL, { ...maState, track: { ...maState.track, title } });
   render(<App />);
   await connect();
-  await screen.findByText("Song");
-  expect(screen.getByTestId("cover-placeholder")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: title, level: 1 })).toHaveClass("long");
+  expect(screen.getByText("Artist")).toBeVisible();
 });
 
 test("shows an empty state without a track and Play when idle", async () => {
@@ -140,7 +141,7 @@ test.each([true, false])("search results respect queue_add=%s", async canAdd => 
     : base(url, init));
   render(<App />);
   await connect();
-  fireEvent.change(await screen.findByRole("textbox", { name: /Find music/ }), { target: { value: "x" } });
+  fireEvent.change(await screen.findByRole("searchbox", { name: /Find music/ }), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   await screen.findByText("Found");
   if (canAdd) {

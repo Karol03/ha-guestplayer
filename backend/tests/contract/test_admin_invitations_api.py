@@ -105,29 +105,34 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
         assert invalid.status_code == 422
 
 
-def test_invitation_deactivation_is_persistent(tmp_path, monkeypatch) -> None:
+def test_invitation_deactivation_deletes_invitation_and_its_device_tokens(tmp_path, monkeypatch, issue_access) -> None:
     _authorized_database(tmp_path, monkeypatch)
-    start = datetime.now(UTC) + timedelta(minutes=1)
-    end = start + timedelta(days=1)
-    with TestClient(admin_app.app) as client:
-        created = client.post(
-            "/api/v1/admin/invitations",
-            headers=_headers(),
-            json={
-                "start_at": start.isoformat(),
-                "end_at": end.isoformat(),
-                "usage_limit": 1,
-                "privileges": [],
-            },
-        ).json()
-        invitation_id = created["invitation"]["id"]
+    headers, device_id, invitation_id = issue_access(["volume"])
+    other_headers, other_device_id, other_invitation_id = issue_access()
+    with core.connect() as db:
+        db.execute(
+            "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
+            "VALUES(?,?,?,?,0,?,?)",
+            ("second-device", "Second device", "second-key", invitation_id,
+             datetime.now(UTC).isoformat(), "second-device-hash"),
+        )
+    with TestClient(admin_app.app) as client, TestClient(guest_app.app) as guest:
+        assert guest.get("/api/v1/session", headers=headers).status_code == 200
         result = client.post(
             f"/api/v1/admin/invitations/{invitation_id}/deactivate",
             headers=_headers(),
         )
-        assert result.status_code == 200
-        item = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"][0]
-        assert item["status"] == "inactive"
+        assert result.json() == {"status": "deactivated", "invitation_id": invitation_id}
+        assert guest.get("/api/v1/session", headers=headers).status_code == 401
+        assert guest.get("/api/v1/session", headers=other_headers).status_code == 200
+        invitations = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"]
+        devices = client.get("/api/v1/admin/devices", headers=_headers()).json()["items"]
+        assert [item["id"] for item in invitations] == [other_invitation_id]
+        assert [item["id"] for item in devices] == [other_device_id]
+    with core.connect() as db:
+        assert db.execute("SELECT id FROM invitations WHERE id=?", (invitation_id,)).fetchone() is None
+        assert db.execute("SELECT id FROM devices WHERE id IN (?, 'second-device')", (device_id,)).fetchall() == []
+        assert db.execute("SELECT * FROM invitation_privileges WHERE invitation_id=?", (invitation_id,)).fetchall() == []
 
 
 def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, monkeypatch) -> None:

@@ -1,4 +1,16 @@
-#queue {overflow:hidden}
+#results,#queue {overflow:hidden}
+:is(#results,#queue):has(>li:nth-child(9)),
+:is(#results,#queue).scrollable {
+  max-height:var(--eight-rows,520px);
+  overflow-y:auto;
+  scrollbar-width:thin;
+  scrollbar-color:var(--red) var(--line);
+  scrollbar-gutter:stable;
+}
+:is(#results,#queue)::-webkit-scrollbar {width:6px}
+:is(#results,#queue)::-webkit-scrollbar-thumb {background:var(--red)}
+:is(#results,#queue)::-webkit-scrollbar-track {background:var(--line)}
+
 #queue .song {touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;transition:transform .16s ease-out}
 #queue .swiping {transition:none}
 #queue .armed {color:var(--red);background:#89191918}
