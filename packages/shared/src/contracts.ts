@@ -36,7 +36,7 @@ export interface AdminDevice {
 
 export interface AdminInvitation {
   id: string;
-  status: "active" | "inactive";
+  status: "active" | "inactive" | "full";
   start_at: string;
   end_at: string;
   usage_count: number;

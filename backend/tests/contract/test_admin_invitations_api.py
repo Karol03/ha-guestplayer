@@ -99,17 +99,18 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
                 "start_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
                 "end_at": end.isoformat(),
                 "usage_limit": 17,
-                "privileges": [],
+                "privileges": ["volume"],
             },
         )
         assert invalid.status_code == 422
 
 
-def test_invitation_deactivation_deletes_invitation_and_its_device_tokens(tmp_path, monkeypatch, issue_access) -> None:
+def test_full_invitation_deletion_removes_invitation_and_its_device_tokens(tmp_path, monkeypatch, issue_access) -> None:
     _authorized_database(tmp_path, monkeypatch)
     headers, device_id, invitation_id = issue_access(["volume"])
     other_headers, other_device_id, other_invitation_id = issue_access()
     with core.connect() as db:
+        db.execute("UPDATE invitations SET usage_count=usage_limit WHERE id=?", (invitation_id,))
         db.execute(
             "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
             "VALUES(?,?,?,?,0,?,?)",
@@ -147,7 +148,7 @@ def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, mo
                 "start_at": start.isoformat(),
                 "end_at": end.isoformat(),
                 "usage_limit": 1,
-                "privileges": [],
+                "privileges": ["volume"],
             },
         ).json()
         sleep(1.2)
@@ -179,7 +180,7 @@ def test_invitation_generation_failure_returns_actionable_error(tmp_path, monkey
                 "start_at": (current + timedelta(minutes=1)).isoformat(),
                 "end_at": (current + timedelta(days=1)).isoformat(),
                 "usage_limit": 1,
-                "privileges": [],
+                "privileges": ["volume"],
             },
         )
     assert response.status_code == 503
@@ -197,20 +198,45 @@ def test_empty_allow_list_admits_any_ingress_administrator(tmp_path, monkeypatch
         assert client.get("/api/v1/admin/invitations", headers=headers).status_code == 403
 
 
-def test_invitation_starting_this_minute_is_accepted(tmp_path, monkeypatch) -> None:
+def test_past_start_is_clamped_to_now(tmp_path, monkeypatch) -> None:
     _authorized_database(tmp_path, monkeypatch)
     monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example/")
-    start = datetime.now(UTC).replace(second=0, microsecond=0)
+    now = datetime.now(UTC)
+    start = now - timedelta(days=1)
+    end = now + timedelta(hours=1)
     with TestClient(admin_app.app) as client:
         response = client.post("/api/v1/admin/invitations", headers=_headers(), json={
-            "start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat(),
-            "usage_limit": 1, "privileges": []})
+            "start_at": start.isoformat(), "end_at": end.isoformat(),
+            "usage_limit": 1, "privileges": ["volume"]})
         assert response.status_code == 200
         assert response.json()["public_url"] == "https://music.example"
-        too_early = client.post("/api/v1/admin/invitations", headers=_headers(), json={
-            "start_at": (start - timedelta(minutes=10)).isoformat(),
-            "end_at": (start + timedelta(hours=1)).isoformat(), "usage_limit": 1, "privileges": []})
-        assert too_early.status_code == 422
+        invitation = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"][0]
+        assert now <= datetime.fromisoformat(invitation["start_at"]) <= datetime.now(UTC)
+        assert invitation["start_at"] == invitation["created_at"]
+        assert invitation["status"] == "active"
+
+        expired = client.post("/api/v1/admin/invitations", headers=_headers(), json={
+            "start_at": start.isoformat(), "end_at": (now - timedelta(minutes=5)).isoformat(),
+            "usage_limit": 1, "privileges": ["volume"]})
+        assert expired.status_code == 422
+        assert expired.json()["error"]["message"] == "end_at must be after start_at"
+
+
+@pytest.mark.parametrize("privilege_payload", [{}, {"privileges": []}])
+def test_invitation_requires_at_least_one_privilege(tmp_path, monkeypatch, privilege_payload) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    now = datetime.now(UTC)
+    with TestClient(admin_app.app) as client:
+        response = client.post("/api/v1/admin/invitations", headers=_headers(), json={
+            "start_at": (now + timedelta(minutes=5)).isoformat(),
+            "end_at": (now + timedelta(hours=1)).isoformat(),
+            "usage_limit": 1,
+            **privilege_payload,
+        })
+        assert response.status_code == 422
+        assert response.json()["error"]["message"] == "at least one privilege is required"
+    with core.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM invitations").fetchone()[0] == 0
 
 
 def test_supervisor_groups_must_include_ha_administrator(tmp_path, monkeypatch) -> None:
@@ -234,7 +260,7 @@ def test_invitations_need_a_configured_https_public_url(tmp_path, monkeypatch, p
     with TestClient(admin_app.app) as client:
         response = client.post("/api/v1/admin/invitations", headers=_headers(), json={
             "start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat(),
-            "usage_limit": 1, "privileges": []})
+            "usage_limit": 1, "privileges": ["volume"]})
         assert response.status_code == 422
         assert "public_url" in response.json()["error"]["message"]
     with core.connect() as db:

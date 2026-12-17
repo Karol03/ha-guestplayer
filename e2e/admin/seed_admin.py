@@ -59,6 +59,8 @@ with main.connect() as db:
              hash_token("e2e-active-device-token"), now_iso),
             (str(uuid4()), "E2E Deletion Device", "e2e-delete-device-key", "e2e-delete", 1, now_iso, None,
              hash_token("e2e-delete-device-token"), now_iso),
+            (str(uuid4()), "E2E Exhausted Device", "e2e-exhausted-device-key", "e2e-exhausted", 1, now_iso, None,
+             hash_token("e2e-exhausted-device-token"), now_iso),
             *[(str(uuid4()), f"{invitation_id} device", f"{invitation_id}-device-key", invitation_id, 1, now_iso, None,
                hash_token(f"{invitation_id}-device-token"), now_iso) for invitation_id in privilege_sets],
             (str(uuid4()), "E2E Inactive Device", "e2e-inactive-device-key", "e2e-active", 0, now_iso, now_iso,

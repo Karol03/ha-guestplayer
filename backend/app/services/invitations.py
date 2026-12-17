@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import base64
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from app.services.access_tokens import hash_token
-
-START_GRACE = timedelta(minutes=2)
 
 Privilege = Literal[
     "playback_control",
@@ -39,10 +37,10 @@ def _iso(value: datetime) -> str:
 def _effective_status(row: Any, current: datetime) -> str:
     start_at = datetime.fromisoformat(row["start_at"])
     end_at = datetime.fromisoformat(row["end_at"])
-    active = bool(row["active"])
     usable = _utc(start_at) <= current < _utc(end_at)
-    within_usage = row["usage_count"] < row["usage_limit"]
-    return "active" if active and usable and within_usage else "inactive"
+    if not row["active"] or not usable:
+        return "inactive"
+    return "full" if row["usage_count"] >= row["usage_limit"] else "active"
 
 
 def _privileges(db, invitation_id: str) -> list[str]:
@@ -123,13 +121,8 @@ def _delete_invitations(db, condition: str, params: tuple[str, ...]) -> int:
 
 def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int,
                       privileges: list[str], current: datetime) -> tuple[dict[str, Any], str]:
-    start = _utc(start_at)
+    start = max(_utc(start_at), current)
     end = _utc(end_at)
-    # The admin form has minute precision and the request takes time to arrive, so a start
-    # slightly in the past means "now" rather than an error.
-    if start < current - START_GRACE:
-        raise HTTPException(422, "start_at must not be earlier than now")
-    start = max(start, current)
     if end <= start:
         raise HTTPException(422, "end_at must be after start_at")
     try:
@@ -138,6 +131,8 @@ def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int
         max_end = current.replace(year=current.year + 1, day=28)
     if end > max_end:
         raise HTTPException(422, "end_at must be no more than one year ahead")
+    if not privileges:
+        raise HTTPException(422, "at least one privilege is required")
     unknown = sorted(set(privileges) - set(PRIVILEGES))
     if unknown:
         raise HTTPException(422, detail={"message": "unknown privilege", "privileges": unknown})

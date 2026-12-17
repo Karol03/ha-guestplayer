@@ -67,38 +67,48 @@ test("offers deletion for an invitation that has not started", () => {
   expect(onDeactivate).toHaveBeenCalledWith(invitation);
 });
 
-test("generates and displays the invitation token", async () => {
-  const onGenerate = vi.fn().mockResolvedValue({
-    invitation: {
-      id: "invitation-1",
-      status: "active",
-      start_at: new Date(Date.now() + 60000).toISOString(),
-      end_at: new Date(Date.now() + 86400000).toISOString(),
-      usage_count: 0,
-      usage_limit: 1,
-      privileges: [],
-      created_at: new Date().toISOString(),
-    },
-    token: "token-text",
-    public_url: "https://music.example",
-  });
+test("generates an invitation starting now when the selected start is in the past", async () => {
+  const now = new Date("2026-12-17T12:34:56Z");
+  vi.setSystemTime(now);
+  try {
+    const onGenerate = vi.fn().mockResolvedValue({
+      token: "token-text",
+      public_url: "https://music.example",
+    });
+    render(<InvitationGenerator onGenerate={onGenerate} />);
+    const past = new Date(now.getTime() - 60 * 60 * 1000);
+    const offset = past.getTimezoneOffset() * 60000;
+    fireEvent.change(screen.getByLabelText("Start date"), {
+      target: { value: new Date(past.getTime() - offset).toISOString().slice(0, 16) },
+    });
+    fireEvent.click(screen.getByLabelText("Volume"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate invitation" }));
+    expect(onGenerate).toHaveBeenCalledWith(expect.objectContaining({
+      start_at: now.toISOString(),
+      privileges: ["volume"],
+    }));
+    await waitFor(() => expect(
+      screen.getByText("https://music.example/invitation#token=token-text"),
+    ).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByAltText("Invitation link QR code")).toBeInTheDocument());
+    expect(screen.getByLabelText("Invitation token")).toHaveValue("token-text");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("requires a privilege to generate an invitation", () => {
+  const onGenerate = vi.fn();
   render(<InvitationGenerator onGenerate={onGenerate} />);
-  const toLocalInput = (date: Date) => {
-    const offset = date.getTimezoneOffset() * 60000;
-    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
-  };
-  fireEvent.change(screen.getByLabelText("Start date"), {
-    target: { value: toLocalInput(new Date(Date.now() + 60 * 60 * 1000)) },
-  });
-  fireEvent.change(screen.getByLabelText("End date"), {
-    target: { value: toLocalInput(new Date(Date.now() + 2 * 60 * 60 * 1000)) },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Generate invitation" }));
-  await waitFor(() => expect(
-    screen.getByText("https://music.example/invitation#token=token-text"),
-  ).toBeInTheDocument());
-  await waitFor(() => expect(screen.getByAltText("Invitation link QR code")).toBeInTheDocument());
-  expect(screen.getByLabelText("Invitation token")).toHaveValue("token-text");
+  const generate = screen.getByRole("button", { name: "Generate invitation" });
+  const volume = screen.getByLabelText("Volume");
+  expect(generate).toBeDisabled();
+  fireEvent.click(volume);
+  expect(generate).toBeEnabled();
+  fireEvent.click(volume);
+  expect(generate).toBeDisabled();
+  fireEvent.submit(generate.closest("form")!);
+  expect(onGenerate).not.toHaveBeenCalled();
 });
 
 test("percent-encodes special characters in the invitation URL", () => {

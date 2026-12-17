@@ -17,15 +17,17 @@ test("admin can generate an invitation and review it without token leakage", asy
   await page.goto(`${ADMIN_URL}/admin/`);
   await expect(page.getByRole("heading", { name: "GuestPlayer Admin" })).toBeVisible();
 
-  await page.getByLabel("Start date").fill(localInput(new Date(Date.now() + 60 * 60 * 1000)));
+  await page.getByLabel("Start date").fill(localInput(new Date(Date.now() - 60 * 60 * 1000)));
   await page.getByLabel("End date").fill(localInput(new Date(Date.now() + 2 * 60 * 60 * 1000)));
   await page.getByLabel("Usage limit").fill("2");
+  const generate = page.getByRole("button", { name: "Generate invitation" });
+  await expect(generate).toBeDisabled();
   await page.getByLabel("Volume").check();
-  await page.getByRole("button", { name: "Generate invitation" }).click();
+  await generate.click();
 
   const token = await page.locator(".token-text").textContent();
   expect(token).toBeTruthy();
-  await expect(page.getByAltText("Invitation token QR code")).toBeVisible();
+  await expect(page.getByAltText("Invitation link QR code")).toBeVisible();
   await expect(page.locator("table").last()).not.toContainText(token ?? "");
 });
 
@@ -43,11 +45,11 @@ test("admin can deactivate a device and access is denied afterward", async ({ pa
   expect(response.status()).toBe(401);
 });
 
-test("admin can review invitation states and deactivate an active invitation", async ({ page }) => {
+test("admin can review invitation states and remove active and full invitations", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
   const invitationSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Invitations" }) });
   const exhaustedRow = invitationSection.getByRole("row").filter({ hasText: "1 / 1" });
-  await expect(exhaustedRow.locator(".status-inactive")).toBeVisible();
+  await expect(exhaustedRow.getByRole("cell", { name: "Full", exact: true })).toBeVisible();
 
   const activeRow = invitationSection.getByRole("row").filter({
     has: page.getByRole("cell", { name: "seek", exact: true }),
@@ -59,7 +61,12 @@ test("admin can review invitation states and deactivate an active invitation", a
   await activeRow.getByRole("button", { name: "Deactivate" }).click();
   await expect(activeRow).toHaveCount(0);
   await expect(deviceRow).toHaveCount(0);
-  await expect(exhaustedRow).toBeVisible();
+  const exhaustedDevice = page.getByRole("row", { name: /E2E Exhausted Device/ });
+  await expect(exhaustedDevice).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await exhaustedRow.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(exhaustedRow).toHaveCount(0);
+  await expect(exhaustedDevice).toHaveCount(0);
 });
 
 test("admin rejects invalid invitation date and usage boundaries", async ({ page }) => {
@@ -68,11 +75,12 @@ test("admin rejects invalid invitation date and usage boundaries", async ({ page
   const end = page.getByLabel("End date");
   const limit = page.getByLabel("Usage limit");
   const generate = page.getByRole("button", { name: "Generate invitation" });
+  await page.getByLabel("Volume").check();
 
   await start.fill(localInput(new Date(Date.now() - 60 * 60 * 1000)));
-  await end.fill(localInput(new Date(Date.now() + 60 * 60 * 1000)));
+  await end.fill(localInput(new Date(Date.now() - 30 * 60 * 1000)));
   await generate.click();
-  await expect(page.getByRole("alert")).toContainText("Start date must not be earlier than now.");
+  await expect(page.getByRole("alert")).toContainText("End date must be after the start date.");
 
   await start.fill(localInput(new Date(Date.now() + 60 * 60 * 1000)));
   await end.fill(localInput(new Date(Date.now() + 370 * 24 * 60 * 60 * 1000)));

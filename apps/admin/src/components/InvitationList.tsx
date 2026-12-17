@@ -20,16 +20,17 @@ export function InvitationList({ invitations, onDeactivate, busyId }: Invitation
           {invitations.map((invitation) => {
             const start = new Date(invitation.start_at);
             const active = invitation.status === "active";
+            const full = invitation.status === "full";
             const busy = busyId === invitation.id;
             return (
               <tr key={invitation.id}>
-                <td><span className={`status status-${invitation.status}`}>{invitation.status}</span></td>
+                <td><span className={`status status-${invitation.status}`}>{full ? "Full" : invitation.status}</span></td>
                 <td>{start.toLocaleString()}</td>
                 <td>{new Date(invitation.end_at).toLocaleString()}</td>
                 <td>{invitation.usage_count} / {invitation.usage_limit}</td>
                 <td>{invitation.privileges.length ? invitation.privileges.join(", ") : "None"}</td>
                 <td>
-                  {(active || start.getTime() > now) && (
+                  {(active || full || start.getTime() > now) && (
                     <button
                       type="button"
                       disabled={busy}

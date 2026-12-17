@@ -33,7 +33,7 @@ def test_cleanup_removes_expired_and_legacy_deactivated_invitations(tmp_path, mo
         assert remaining() == ({later, future}, {later_device, future_device})
         with core.connect() as db:
             items = {item["id"]: item for item in list_invitations(db, current)}
-            assert items[later]["status"] == "inactive"
+            assert items[later]["status"] == "full"
             assert items[later]["usage_count"] == items[later]["usage_limit"]
             db.execute("UPDATE invitations SET end_at=? WHERE id=?",
                        ((current - timedelta(seconds=1)).isoformat(), later))

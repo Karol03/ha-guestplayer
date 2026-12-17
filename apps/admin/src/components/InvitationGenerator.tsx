@@ -58,17 +58,12 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (selected.length === 0) return;
     setError("");
     setResult(null);
-    const start = new Date(startAt);
-    const end = new Date(endAt);
     const current = new Date();
-    const currentMinute = new Date(current);
-    currentMinute.setSeconds(0, 0);
-    if (start < currentMinute) {
-      setError("Start date must not be earlier than now.");
-      return;
-    }
+    const start = new Date(Math.max(new Date(startAt).getTime(), current.getTime()));
+    const end = new Date(endAt);
     if (end <= start) {
       setError("End date must be after the start date.");
       return;
@@ -87,7 +82,7 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
     setBusy(true);
     try {
       setResult(await onGenerate({
-        start_at: (start < current ? current : start).toISOString(),
+        start_at: start.toISOString(),
         end_at: end.toISOString(),
         usage_limit: limit,
         privileges: selected,
@@ -108,6 +103,7 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
       </div>
       <fieldset>
         <legend>Privileges</legend>
+        <p>Select at least one privilege.</p>
         <div className="checkbox-grid">
           {privileges.map((privilege) => (
             <label key={privilege.value}>
@@ -121,7 +117,7 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
           ))}
         </div>
       </fieldset>
-      <button type="submit" disabled={busy}>{busy ? "Generating…" : "Generate invitation"}</button>
+      <button type="submit" disabled={busy || selected.length === 0}>{busy ? "Generating…" : "Generate invitation"}</button>
       {error && <p className="error" role="alert">{error}</p>}
       {result && (
         <div className="token-result" aria-live="polite">
