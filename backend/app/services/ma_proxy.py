@@ -210,6 +210,7 @@ class MusicAssistantProxy:
         self.client.on_event = self._on_event
         self.client.on_status = self._on_status
         self.client.on_ready = self._resync
+        self.client.on_resync = self._resync_after_overflow
         self._reset_state()
         self._report_health()
         await self.client.start()
@@ -247,7 +248,10 @@ class MusicAssistantProxy:
         return not preferred or data.get("player_id") == preferred
 
     # state sync
-    async def _resync(self) -> None:
+    async def _resync_after_overflow(self) -> None:
+        await self._resync(require_full_queue=True)
+
+    async def _resync(self, *, require_full_queue: bool = False) -> None:
         players = await self.client.request(MA_COMMANDS["players"])
         available = [p for p in players or [] if isinstance(p, dict) and p.get("available", True)]
         preferred = self._preferred_player_id()
@@ -258,23 +262,33 @@ class MusicAssistantProxy:
                                 for p in available) or "none"
             reason = "ma_player_id is not set" if not preferred else "ma_player_id matches no available player"
             logger.warning("%s; available Music Assistant players: %s", reason, listing)
-        self.player = matching[0] if matching else None
-        await self._refresh_queue()
+        player = matching[0] if matching else None
+        if require_full_queue:
+            queue_state, queue_items = await self._read_queue(player)
+            self.player, self.queue_state, self.queue_items = player, queue_state, queue_items
+            self.position_at = time.time()
+        else:
+            self.player = player
+            await self._refresh_queue()
         await self._publish()
         self._report_health()
+
+    async def _read_queue(self, player: dict[str, Any] | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if player is None:
+            return {}, []
+        queue_id = player["player_id"]
+        state = await self.client.request(MA_COMMANDS["queue"], {"queue_id": queue_id}) or {}
+        items = await self.client.request(
+            MA_COMMANDS["queue_items"], {"queue_id": queue_id, "limit": QUEUE_LIMIT, "offset": 0})
+        return state, [i for i in items or [] if isinstance(i, dict)]
+
     async def _refresh_queue(self) -> None:
-        if not self.player:
-            self.queue_state, self.queue_items = {}, []
-            return
-        queue_id = self.player["player_id"]
         try:
-            self.queue_state = await self.client.request(MA_COMMANDS["queue"], {"queue_id": queue_id}) or {}
-            items = await self.client.request(
-                MA_COMMANDS["queue_items"], {"queue_id": queue_id, "limit": QUEUE_LIMIT, "offset": 0})
+            self.queue_state, self.queue_items = await self._read_queue(self.player)
         except MusicAssistantError:
             return
-        self.queue_items = [i for i in items or [] if isinstance(i, dict)]
-        self.position_at = time.time()
+        if self.player:
+            self.position_at = time.time()
 
     async def _on_event(self, message: dict[str, Any]) -> None:
         event, data, object_id = message.get("event"), message.get("data"), message.get("object_id")

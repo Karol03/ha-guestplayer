@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import random
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -51,6 +52,8 @@ AUTH_SCHEMA_VERSION = 28
 INITIAL_DELAY = 1.0
 MAX_DELAY = 30.0
 AUTH_FAILED_DELAY = 60.0
+EVENT_BUFFER_SIZE = 256
+QUEUE_STATE_EVENTS = frozenset({"queue_updated", "queue_time_updated", "queue_items_updated"})
 
 
 class MusicAssistantError(Exception):
@@ -125,12 +128,16 @@ class MusicAssistantClient:
         self.on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         self.on_status: Callable[[str], Awaitable[None]] | None = None
         self.on_ready: Callable[[], Awaitable[None]] | None = None
+        self.on_resync: Callable[[], Awaitable[None]] | None = None
         self._ws: Any = None
         self._pending: dict[str, asyncio.Future] = {}
         self._ids = itertools.count(1)
         self._task: asyncio.Task | None = None
         self._server_info = asyncio.Event()
-        self._events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._events: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
+        self._events_ready = asyncio.Event()
+        self._event_epoch = 0
+        self._resync_needed = False
         self._server_schema: int | None = None
 
     async def start(self) -> None:
@@ -207,11 +214,14 @@ class MusicAssistantClient:
 
     async def _session(self) -> None:
         self._server_info = asyncio.Event()
-        self._events = asyncio.Queue(maxsize=256)
+        self._events.clear()
+        self._events_ready = asyncio.Event()
+        self._event_epoch = 0
+        self._resync_needed = False
         self._server_schema = None
         async with self._connector(self.options.url) as ws:
             reader = asyncio.create_task(self._read(ws))
-            dispatcher = asyncio.create_task(self._dispatch_events())
+            dispatcher = None
             try:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._server_info.wait(), 5)
@@ -225,15 +235,18 @@ class MusicAssistantClient:
                 await self._set_status(STATUS_CONNECTED)
                 if self.on_ready:
                     await self.on_ready()
+                dispatcher = asyncio.create_task(self._dispatch_events())
                 self.retry_delay = 0.0
                 await reader
             finally:
-                dispatcher.cancel()
+                if dispatcher:
+                    dispatcher.cancel()
                 reader.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await reader
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await dispatcher
+                if dispatcher:
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await dispatcher
 
     async def _read(self, ws: Any) -> None:
         async for raw in ws:
@@ -252,16 +265,65 @@ class MusicAssistantClient:
                     else:
                         future.set_result(message.get("result"))
             elif "event" in message:
-                self._events.put_nowait(message)
+                self._buffer_event(message)
             elif "server_version" in message:
                 schema = message.get("schema_version")
                 self._server_schema = schema if isinstance(schema, int) else None
                 self._server_info.set()
 
+    def _buffer_event(self, message: dict[str, Any]) -> None:
+        if self._resync_needed:
+            return
+        event, object_id, data = message.get("event"), message.get("object_id"), message.get("data")
+        if event == "queue_updated":
+            object_id = data.get("queue_id") if isinstance(data, dict) else None
+        elif event == "queue_time_updated" and not isinstance(data, int | float):
+            object_id = None
+
+        # Queue snapshots can supersede each other, but not across player lifecycle events.
+        if isinstance(event, str) and event in QUEUE_STATE_EVENTS and isinstance(object_id, str):
+            key = (self._event_epoch, event, object_id)
+        elif event == "player_updated" and isinstance(data, dict) and isinstance(data.get("player_id"), str):
+            player_key = (event, data["player_id"], bool(data.get("available", True)))
+            key = (self._event_epoch, *player_key)
+            if self._events and next(reversed(self._events)) == key:
+                self._events[key] = message
+                return
+            self._event_epoch += 1
+            key = (self._event_epoch, *player_key)
+        else:
+            self._event_epoch += 1
+            key = (self._event_epoch,)
+
+        self._events.pop(key, None)
+        if len(self._events) == EVENT_BUFFER_SIZE:
+            self._events.clear()
+            self._resync_needed = True
+        else:
+            self._events[key] = message
+        self._events_ready.set()
+
     async def _dispatch_events(self) -> None:
         # Handlers may issue requests, so they must not run on the reader task that resolves replies.
         while True:
-            message = await self._events.get()
+            if self._resync_needed:
+                # Buffer new events during the snapshot; another overflow schedules a new snapshot.
+                self._resync_needed = False
+                resync = self.on_resync or self.on_ready
+                if resync:
+                    try:
+                        await resync()
+                    except Exception as exc:  # noqa: BLE001 - retry without blocking the reader
+                        logger.warning("music assistant event resync failed: %s", type(exc).__name__)
+                        self._events.clear()
+                        self._resync_needed = True
+                        await asyncio.sleep(self._initial_delay)
+                continue
+            if not self._events:
+                self._events_ready.clear()
+                await self._events_ready.wait()
+                continue
+            _, message = self._events.popitem(last=False)
             if self.on_event:
                 try:
                     await self.on_event(message)
