@@ -16,7 +16,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from starlette.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import JSONResponse, Response
 
 DB_PATH = Path(os.getenv("GUESTPLAYER_DB", "/data/guestplayer.sqlite3"))
 if not DB_PATH.parent.exists():
@@ -123,6 +124,18 @@ def load_ma_status() -> dict[str, Any]:
 def create_app(title: str) -> FastAPI:
     """A FastAPI app with the shared error format and without public API docs."""
     app = FastAPI(title=title, version="1", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def prevent_protected_api_caching(
+        request: Request, call_next: RequestResponseEndpoint,
+    ) -> Response:
+        response = await call_next(request)
+        path = request.scope["path"]
+        if path in {"/api/v1/session", "/api/v1/player", "/api/v1/admin"} or path.startswith(
+            ("/api/v1/player/", "/api/v1/admin/"),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:

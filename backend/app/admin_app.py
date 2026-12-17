@@ -105,8 +105,11 @@ def save_admin_config(payload: AdminConfig) -> dict[str, str]:
         if payload.allowed_admin_ids is not None:
             db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
                        (json.dumps(payload.allowed_admin_ids),))
-        db.execute("UPDATE configuration SET public_player_enabled=?, updated_at=? WHERE id=1",
-                   (int(payload.public_player_enabled), now()))
+        if "public_player_enabled" in payload.model_fields_set:
+            db.execute("UPDATE configuration SET public_player_enabled=?, updated_at=? WHERE id=1",
+                       (int(payload.public_player_enabled), now()))
+        else:
+            db.execute("UPDATE configuration SET updated_at=? WHERE id=1", (now(),))
     record_event("config", "info", "configuration updated")
     return {"status": "saved"}
 

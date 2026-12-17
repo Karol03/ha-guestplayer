@@ -38,6 +38,8 @@ ACTION_PRIVILEGES = {
     "move_item": "queue_edit", "remove_item": "queue_clear", "clear_queue": "queue_clear",
 }
 PLAYER_ACTIONS = tuple(ACTION_PRIVILEGES)
+MAX_SEEK_SECONDS = 12 * 60 * 60
+MAX_QUEUE_INDEX = 10_000
 QUEUE_LIMIT = 200
 MAX_PENDING_QUEUE_ITEMS = 100
 MAX_ITEMS_PER_ADD = 20
@@ -126,9 +128,13 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
             raise InvalidParams(f"{key} must be a number")
         if value < low or (high is not None and value > high):
             raise InvalidParams(f"{key} is out of range")
-        if not math.isfinite(value):
+        try:
+            normalized = float(value)
+        except OverflowError as exc:
+            raise InvalidParams(f"{key} is out of range") from exc
+        if not math.isfinite(normalized):
             raise InvalidParams(f"{key} must be finite")
-        return float(value)
+        return normalized
 
     def text(key: str, limit: int = 512) -> str:
         value = params.get(key)
@@ -137,7 +143,7 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
         return value
 
     if action == "seek":
-        return {"position_seconds": number("position_seconds", 0)}
+        return {"position_seconds": number("position_seconds", 0, MAX_SEEK_SECONDS)}
     if action == "set_volume":
         volume = number("volume", 1, 70)
         if not volume.is_integer():
@@ -159,7 +165,7 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
     if action == "remove_item":
         return {"queue_item_id": text("queue_item_id")}
     if action == "move_item":
-        return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0))}
+        return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0, MAX_QUEUE_INDEX))}
     return {}
 
 

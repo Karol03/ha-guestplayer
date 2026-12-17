@@ -19,6 +19,23 @@ def test_websocket_requires_access_token_and_subscription(player_headers) -> Non
         assert socket.receive_json()["type"] == "state"
 
 
+@pytest.mark.parametrize(("action", "params", "key"), [
+    ("seek", {"position_seconds": 43_201}, "position_seconds"),
+    ("move_item", {"queue_item_id": "a", "new_position": 10_001}, "new_position"),
+])
+def test_websocket_replies_with_position_validation_error(player_headers, action, params, key) -> None:
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/playback/ws", headers=player_headers
+    ) as socket:
+        socket.send_json({"type": "subscribe"})
+        assert socket.receive_json()["type"] == "state"
+        socket.send_json({"type": "action", "id": "position", "action": action, "params": params})
+        assert socket.receive_json() == {
+            "type": "result", "id": "position", "applied": False, "status": "error",
+            "message": f"{key} is out of range",
+        }
+
+
 def test_guest_state_and_queue_omit_internal_metadata(fake_ma, issue_access) -> None:
     headers = issue_access(["queue_visibility"])[0]
     fake_ma.queue["current_item"]["image"] = {"path": "/private/current-art"}

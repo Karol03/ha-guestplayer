@@ -6,8 +6,13 @@ def test_player_contract(player_headers) -> None:
     with TestClient(app) as client:
         session = client.get("/api/v1/session", headers=player_headers)
         assert session.status_code == 200
+        assert session.headers["cache-control"] == "private, no-store"
         assert session.json()["device_name"] == "Test browser"
         assert "volume" in session.json()["privileges"]
+        for path in ("/api/v1/player/state", "/api/v1/player/queue", "/api/v1/player/search"):
+            response = client.get(path, headers=player_headers)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "private, no-store"
 
 
 def test_player_routes_require_access_token(issue_access) -> None:
@@ -15,8 +20,11 @@ def test_player_routes_require_access_token(issue_access) -> None:
         for headers in ({}, {"Cookie": "gp_access=malformed"}, {"X-HA-User": "user", "X-Device-Key": "k"}):
             denied = client.get("/api/v1/session", headers=headers)
             assert denied.status_code == 401
+            assert denied.headers["cache-control"] == "private, no-store"
             assert denied.json() == {"error": {"code": "unauthorized", "message": "access denied"}}
-        assert client.get("/api/v1/health").status_code == 200
+        health = client.get("/api/v1/health")
+        assert health.status_code == 200
+        assert "cache-control" not in health.headers
 
 
 def test_old_file_source_routes_are_gone(player_headers) -> None:

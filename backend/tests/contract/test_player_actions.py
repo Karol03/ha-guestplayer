@@ -97,6 +97,21 @@ def test_malformed_requests_are_422(fake_ma, issue_access) -> None:
             assert client.post("/api/v1/player/actions", headers=headers, json=body).status_code == 422
 
 
+@pytest.mark.parametrize(("action", "params", "key", "privilege", "command"), [
+    ("seek", {"position_seconds": 43_201}, "position_seconds", "seek", "player_queues/seek"),
+    ("move_item", {"queue_item_id": "a", "new_position": 10_001}, "new_position", "queue_edit",
+     "player_queues/move_item"),
+])
+def test_out_of_range_positions_are_422(fake_ma, issue_access, action, params, key, privilege, command) -> None:
+    headers = issue_access([privilege])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        response = client.post("/api/v1/player/actions", headers=headers, json={"action": action, "params": params})
+        assert response.status_code == 422
+        assert response.json()["error"]["message"] == f"{key} is out of range"
+    assert fake_ma.commands_named(command) == []
+
+
 def test_ma_rejection_is_reported_as_error(fake_ma, issue_access) -> None:
     headers = issue_access(["track_navigation"])[0]
     fake_ma.fail_commands.add("player_queues/next")

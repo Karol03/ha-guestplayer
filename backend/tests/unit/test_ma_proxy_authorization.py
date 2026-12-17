@@ -106,6 +106,26 @@ def test_malformed_params_are_rejected(action, params) -> None:
         validate_params(action, params)
 
 
+@pytest.mark.parametrize(("action", "key", "params", "maximum"), [
+    ("seek", "position_seconds", {}, 43_200),
+    ("move_item", "new_position", {"queue_item_id": "a"}, 10_000),
+])
+def test_position_limits(action, key, params, maximum) -> None:
+    for value in (0, maximum):
+        assert validate_params(action, {**params, key: value})[key] == value
+    for value in (maximum + 1, 10**400):
+        with pytest.raises(InvalidParams, match=f"{key} is out of range"):
+            validate_params(action, {**params, key: value})
+
+
+def test_move_position_beyond_queue_targets_last_item() -> None:
+    proxy, stub = make_proxy()
+    result = asyncio.run(proxy.perform(device("queue_edit"), "move_item",
+                                       {"queue_item_id": "a", "new_position": 10_000}))
+    assert result.applied
+    assert stub.calls == [(MA_COMMANDS["move_item"], {"queue_id": "p1", "queue_item_id": "a", "pos_shift": 1})]
+
+
 @pytest.mark.parametrize("volume", [1, 2, 69, 70])
 def test_volume_accepts_whole_steps_including_endpoints(volume) -> None:
     proxy, stub = make_proxy()

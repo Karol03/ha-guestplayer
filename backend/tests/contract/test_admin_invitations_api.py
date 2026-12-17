@@ -32,6 +32,12 @@ def test_admin_invitation_routes_require_ingress_identity(tmp_path, monkeypatch)
     with TestClient(admin_app.app) as client:
         assert client.get("/api/v1/admin/devices").status_code == 401
         assert client.get("/api/v1/admin/invitations").status_code == 401
+        denied = client.get("http://testserver//api/v1/admin/config")
+        assert denied.status_code == 401
+        assert denied.headers["cache-control"] == "private, no-store"
+        config = client.get("http://testserver//api/v1/admin/config", headers=_headers())
+        assert config.status_code == 200
+        assert config.headers["cache-control"] == "private, no-store"
 
 
 def test_device_list_and_deactivation_are_admin_only(tmp_path, monkeypatch) -> None:
@@ -74,6 +80,7 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
             },
         )
         assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
         body = response.json()
         assert len(body["token"]) == 88
         assert body["invitation"]["privileges"] == sorted(privileges)
@@ -93,6 +100,7 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
             },
         )
         assert legacy.status_code == 422
+        assert legacy.headers["cache-control"] == "private, no-store"
 
         invalid = client.post(
             "/api/v1/admin/invitations",
