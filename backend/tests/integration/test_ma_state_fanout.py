@@ -38,6 +38,58 @@ def test_ma_changes_fan_out_to_all_clients_with_per_client_privileges(fake_ma, i
             assert receive_until(one, lambda m: m["type"] == "state" and m["queue"] == []) is not None
 
 
+def test_upcoming_queue_tracks_playback_and_external_reorder(fake_ma, issue_access) -> None:
+    headers = issue_access(["queue_visibility", "queue_edit"])[0]
+    fake_ma.items += [
+        {"queue_item_id": "c", "name": "Three"},
+        {"queue_item_id": "d", "name": "Four"},
+    ]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
+            socket.send_json({"type": "subscribe"})
+            receive_until(socket, lambda m: m["type"] == "state")
+
+            fake_ma.queue.update(current_index=1, current_item=fake_ma.items[1])
+            fake_ma.push("queue_updated", fake_ma.queue, "p1")
+            state = receive_until(socket, lambda m: m["type"] == "state"
+                                  and m["track"]["title"] == "Two")
+            assert [item["queue_item_id"] for item in state["queue"]] == ["c", "d"]
+
+            fake_ma.items[2:] = [fake_ma.items[3], fake_ma.items[2]]
+            fake_ma.queue["items_last_updated"] = 1.0
+            fake_ma.push("queue_updated", fake_ma.queue, "p1")
+            state = receive_until(socket, lambda m: m["type"] == "state")
+            assert [item["queue_item_id"] for item in state["queue"]] == ["d", "c"]
+            assert [item["position"] for item in state["queue"]] == [0, 1]
+            assert client.get("/api/v1/player/queue", headers=headers).json()["items"] == state["queue"]
+
+            moved = client.post("/api/v1/player/actions", headers=headers,
+                                json={"action": "move_item", "params": {"queue_item_id": "c", "new_position": 0}})
+            assert moved.json()["applied"] is True
+            same_position = client.post(
+                "/api/v1/player/actions", headers=headers,
+                json={"action": "move_item", "params": {"queue_item_id": "d", "new_position": 0}})
+            assert same_position.json()["applied"] is False
+            assert fake_ma.commands_named("player_queues/move_item") == [
+                {"queue_id": "p1", "queue_item_id": "c", "pos_shift": -1},
+            ]
+
+            fake_ma.queue.update(current_index=3, current_item=fake_ma.items[3])
+            fake_ma.push("queue_updated", fake_ma.queue, "p1")
+            state = receive_until(socket, lambda m: m["type"] == "state" and m["track"]["title"] == "Three")
+            assert state["queue"] == []
+
+
+def test_upcoming_queue_starts_after_current_track_beyond_first_page(fake_ma, issue_access) -> None:
+    headers = issue_access(["queue_visibility"])[0]
+    fake_ma.items = [{"queue_item_id": str(i), "name": f"Track {i}"} for i in range(203)]
+    fake_ma.queue.update(current_index=200, current_item=fake_ma.items[200])
+    with TestClient(app) as client:
+        state = connected_state(client, headers)
+        assert [item["queue_item_id"] for item in state["queue"]] == ["201", "202"]
+
+
 def test_websocket_actions_reply_with_results(fake_ma, issue_access) -> None:
     headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:

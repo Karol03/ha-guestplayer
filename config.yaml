@@ -1,6 +1,6 @@
 name: GuestPlayer
 slug: guestplayer
-version: "0.2.1"
+version: "0.2.2"
 description: Home Assistant music player with mobile and admin frontends
 # Only architectures the image is built and tested for; 32-bit ARM (armv7, armhf) is not.
 arch: [amd64, aarch64]

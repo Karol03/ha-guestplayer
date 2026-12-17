@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { NowPlaying } from "../components/NowPlaying";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueView } from "../components/QueueView";
@@ -18,23 +18,35 @@ export function PlayerPage() {
   const [error, setError] = useState("");
   const [accessEnded, setAccessEnded] = useState(false);
 
-  const refresh = useCallback(() => getPlayerState().then(state => { setMa(state); setError(""); })
-    .catch(e => { if (isUnauthorized(e)) setAccessEnded(true); else setError("Couldn't refresh the player. Please try again."); }), []);
-
   useEffect(() => {
+    let stateVersion = 0;
+    const refresh = () => {
+      const requestVersion = ++stateVersion;
+      getPlayerState().then(state => {
+        if (requestVersion !== stateVersion) return;
+        setMa(state);
+        setError("");
+      }).catch(e => {
+        if (requestVersion !== stateVersion) return;
+        if (isUnauthorized(e)) setAccessEnded(true);
+        else setError("Couldn't refresh the player. Please try again.");
+      });
+    };
     getSession().then(s => { setPrivileges(s.privileges ?? []); setSession("ok"); })
       .catch(e => { if (isUnauthorized(e)) setAccessEnded(true); setSession("none"); });
-    void refresh();
+    refresh();
     const connection = connectPlayback({
-      onOpen: () => { setSocketUp(true); void refresh(); },
+      onOpen: () => { setSocketUp(true); refresh(); },
       onClose: code => { setSocketUp(false); if (code === 4401) setAccessEnded(true); },
       onMessage: data => {
-        if (data.type === "state") setMa(data as unknown as MaState);
-        else if (data.type === "connection") setMa(prev => prev && { ...prev, connection: { ...prev.connection, status: data.status as MaState["connection"]["status"] } });
+        if (data.type === "state") {
+          stateVersion++;
+          setMa(data as unknown as MaState);
+        } else if (data.type === "connection") setMa(prev => prev && { ...prev, connection: { ...prev.connection, status: data.status as MaState["connection"]["status"] } });
       },
     });
-    return () => connection.close();
-  }, [refresh]);
+    return () => { stateVersion++; connection.close(); };
+  }, []);
 
   async function action(name: string, params: Record<string, unknown> = {}) {
     try {

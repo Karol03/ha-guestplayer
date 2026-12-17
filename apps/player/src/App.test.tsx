@@ -40,6 +40,21 @@ const pushState = (state: typeof maState) => act(() => sockets.at(-1)!.onmessage
   data: JSON.stringify({ type: "state", ...state }),
 }));
 
+test("keeps the live queue when an older HTTP snapshot arrives later", async () => {
+  const fetchMock = stubApi(["queue_visibility"]);
+  const base = fetchMock.getMockImplementation()!;
+  let resolveState!: (response: Response) => void;
+  const pendingState = new Promise<Response>(resolve => { resolveState = resolve; });
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/state") ? pendingState : base(url, init));
+
+  render(<App />);
+  await connect();
+  pushState({ ...maState, queue: [{ ...maState.queue[0], queue_item_id: "b", title: "Two" }] });
+  expect(await screen.findByText("Two")).toBeVisible();
+  await act(async () => { resolveState(new Response(JSON.stringify(maState))); });
+  expect(screen.getByLabelText("Queue")).toHaveTextContent("Two");
+});
+
 test("shows the access-ended state when the API answers 401", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
   render(<App />);

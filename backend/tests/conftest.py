@@ -142,10 +142,12 @@ class FakeMusicAssistant:
         self.commands.append((command, args))
         if command in self.fail_commands:
             return {"message_id": mid, "error_code": 1, "details": "boom"}
+        offset = args.get("offset", 0)
+        limit = args.get("limit", 500)
         results = {
             "players/all": self.players,
             "player_queues/get": self.queue,
-            "player_queues/items": self.items,
+            "player_queues/items": self.items[offset:offset + limit],
             "music/search": {"tracks": [{"uri": "library://track/1", "name": "Found",
                                          "artists": [{"name": "Z"}]}],
                              "albums": [], "playlists": []},

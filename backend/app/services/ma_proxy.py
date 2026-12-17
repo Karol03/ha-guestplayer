@@ -165,6 +165,12 @@ def map_queue_item(item: dict[str, Any], position: int) -> dict[str, Any]:
     }
 
 
+def _queue_items_key(state: dict[str, Any]) -> tuple[int, Any]:
+    index = state.get("current_index")
+    offset = max(index + 1, 0) if type(index) is int else 0
+    return offset, state.get("items_last_updated")
+
+
 def map_search_item(item: dict[str, Any]) -> dict[str, Any]:
     return {"uri": item.get("uri"), "title": item.get("name"), "artist": _artist(item),
             "image_ref": _image(item)}
@@ -183,6 +189,7 @@ class MusicAssistantProxy:
         self.player: dict[str, Any] | None = None
         self.queue_state: dict[str, Any] = {}
         self.queue_items: list[dict[str, Any]] = []
+        self._cached_items_key = _queue_items_key(self.queue_state)
         self.position_at: float = 0.0
         self.subscribers: list[Subscriber] = []
         # device id -> {uri: monotonic time search returned it}
@@ -214,6 +221,7 @@ class MusicAssistantProxy:
         self.player = None
         self.queue_state = {}
         self.queue_items = []
+        self._cached_items_key = _queue_items_key(self.queue_state)
 
     @property
     def status(self) -> str:
@@ -256,7 +264,8 @@ class MusicAssistantProxy:
         player = matching[0] if matching else None
         if require_full_queue:
             queue_state, queue_items = await self._read_queue(player)
-            self.player, self.queue_state, self.queue_items = player, queue_state, queue_items
+            self.player = player
+            self._set_queue(queue_state, queue_items)
             self.position_at = time.time()
         else:
             self.player = player
@@ -269,17 +278,38 @@ class MusicAssistantProxy:
             return {}, []
         queue_id = player["player_id"]
         state = await self.client.request(MA_COMMANDS["queue"], {"queue_id": queue_id}) or {}
+        return state, await self._read_queue_items(queue_id, state)
+
+    async def _read_queue_items(self, queue_id: str, state: dict[str, Any]) -> list[dict[str, Any]]:
+        offset, _ = _queue_items_key(state)
         items = await self.client.request(
-            MA_COMMANDS["queue_items"], {"queue_id": queue_id, "limit": QUEUE_LIMIT, "offset": 0})
-        return state, [i for i in items or [] if isinstance(i, dict)]
+            MA_COMMANDS["queue_items"], {"queue_id": queue_id, "limit": QUEUE_LIMIT, "offset": offset})
+        return [i for i in items or [] if isinstance(i, dict)]
+
+    def _set_queue(self, state: dict[str, Any], items: list[dict[str, Any]]) -> None:
+        self.queue_state, self.queue_items = state, items
+        self._cached_items_key = _queue_items_key(state)
 
     async def _refresh_queue(self) -> None:
         try:
-            self.queue_state, self.queue_items = await self._read_queue(self.player)
+            state, items = await self._read_queue(self.player)
         except MusicAssistantError:
             return
+        self._set_queue(state, items)
         if self.player:
             self.position_at = time.time()
+
+    async def _update_queue(self, state: dict[str, Any], *, items_changed: bool = False) -> None:
+        key = _queue_items_key(state)
+        if items_changed or key != self._cached_items_key:
+            try:
+                self.queue_items = await self._read_queue_items(state["queue_id"], state)
+            except MusicAssistantError:
+                pass
+            else:
+                self._cached_items_key = key
+        self.queue_state = state
+        self.position_at = time.time()
 
     async def _on_event(self, message: dict[str, Any]) -> None:
         event, data, object_id = message.get("event"), message.get("data"), message.get("object_id")
@@ -292,21 +322,21 @@ class MusicAssistantProxy:
                 if data.get("available", True):
                     self.player = data
                 else:
-                    self.player = None
-                    self.queue_state, self.queue_items = {}, []
+                    self._reset_state()
             await self._publish()
         elif event == "player_removed" and self.player and object_id == self.player.get("player_id"):
-            self.player = None
-            self.queue_state, self.queue_items = {}, []
+            self._reset_state()
             await self._publish()
         elif event == "queue_updated" and isinstance(data, dict):
             if self.player and data.get("queue_id") == self.player.get("player_id"):
-                self.queue_state = data
-                self.position_at = time.time()
+                await self._update_queue(data)
                 await self._publish()
         elif event in ("queue_items_updated", "queue_added") and self.player \
                 and object_id == self.player.get("player_id"):
-            await self._refresh_queue()
+            if isinstance(data, dict) and data.get("queue_id") == object_id:
+                await self._update_queue(data, items_changed=True)
+            else:
+                await self._refresh_queue()
             await self._publish()
         elif event == "queue_time_updated" and self.player and object_id == self.player.get("player_id") \
                 and isinstance(data, int | float):
@@ -317,8 +347,7 @@ class MusicAssistantProxy:
     async def _on_status(self, status: str) -> None:
         self._report_health()
         if status != STATUS_CONNECTED:
-            self.player = None
-            self.queue_state, self.queue_items = {}, []
+            self._reset_state()
         for subscriber in list(self.subscribers):
             subscriber.sink({"type": "connection", "status": status})
         await self._publish()
@@ -348,8 +377,11 @@ class MusicAssistantProxy:
             "muted": bool(self.player.get("volume_muted", False)),
         }
 
+    def _upcoming_items(self) -> list[dict[str, Any]]:
+        return self.queue_items if self._cached_items_key == _queue_items_key(self.queue_state) else []
+
     def _queue_view(self) -> list[dict[str, Any]]:
-        return [map_queue_item(item, index) for index, item in enumerate(self.queue_items)]
+        return [map_queue_item(item, index) for index, item in enumerate(self._upcoming_items())]
 
     def state_view(self, device: dict[str, Any] | None) -> dict[str, Any]:
         connection = {"status": self.status, "last_synced_at": self.client.last_synced_at}
@@ -444,6 +476,9 @@ class MusicAssistantProxy:
             return ActionResult(False, "unavailable", "playback is unavailable")
         try:
             command, args = self._build(action, params)
+            # Music Assistant interprets a zero shift as "move next", not a no-op.
+            if action == "move_item" and args["pos_shift"] == 0:
+                return NOOP
             await self.client.request(command, args)
         except MusicAssistantUnavailable:
             logger.info("action %s not applied: unavailable", action)
@@ -470,11 +505,12 @@ class MusicAssistantProxy:
             return MA_COMMANDS["play_media"], {**queue, "media": params["uri"], "option": option}
         if action == "remove_item":
             return MA_COMMANDS["delete_item"], {**queue, "item_id_or_index": params["queue_item_id"]}
-        current = next((i for i, item in enumerate(self.queue_items)
+        items = self._upcoming_items()
+        current = next((i for i, item in enumerate(items)
                         if str(item.get("queue_item_id")) == params["queue_item_id"]), None)
         if current is None:
             raise MusicAssistantError("queue item not found")
-        target = min(params["new_position"], max(len(self.queue_items) - 1, 0))
+        target = min(params["new_position"], len(items) - 1)
         return MA_COMMANDS["move_item"], {**queue, "queue_item_id": params["queue_item_id"],
                                           "pos_shift": target - current}
 
