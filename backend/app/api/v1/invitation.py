@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -49,7 +50,7 @@ _PAGE = (
 )
 _PAGE_HEADERS = {
     "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
     "Content-Security-Policy": (
         f"default-src 'none'; script-src 'sha256-{_SCRIPT_HASH}'; connect-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -107,21 +108,18 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
 
 @router.get("/invitation", include_in_schema=False)
 def invitation_page(request: Request, token: str = "") -> Response:
-    if not token:
-        if request.url.scheme != "https":
-            return not_found_page()
-        return HTMLResponse(_PAGE, headers=_PAGE_HEADERS)
-    # Legacy ?token= link. A "+" in an unencoded query string arrives as a space.
-    return _redeem(request, token.replace(" ", "+"), _redirect_home())
+    if request.url.scheme != "https":
+        return not_found_page()
+    if token:
+        # Keep legacy links working without redeeming on GET. An unencoded "+" arrives as a space.
+        fragment = quote(token.replace(" ", "+"), safe="")
+        return RedirectResponse(f"/invitation#token={fragment}", status_code=303,
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    return HTMLResponse(_PAGE, headers=_PAGE_HEADERS)
 
 
 @router.post("/invitation", include_in_schema=False)
 def redeem_from_fragment(request: Request, body: RedemptionRequest) -> Response:
-    if not is_same_site(request.headers.get("origin"), request.headers.get("host")):
+    if not is_same_site(request):
         return not_found_page()
     return _redeem(request, body.token, Response(status_code=204, headers={"Cache-Control": "no-store"}))
-
-
-def _redirect_home() -> RedirectResponse:
-    return RedirectResponse("/", status_code=303,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})

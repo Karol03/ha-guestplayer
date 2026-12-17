@@ -196,7 +196,7 @@ async def _handle_ws_action(websocket: WebSocket, session: SocketSession,
 
 @app.websocket("/api/v1/playback/ws")
 async def playback_socket(websocket: WebSocket) -> None:
-    if not is_same_site(websocket.headers.get("origin"), websocket.headers.get("host")):
+    if not is_same_site(websocket):
         await websocket.close(code=4403)
         return
     client = websocket.client

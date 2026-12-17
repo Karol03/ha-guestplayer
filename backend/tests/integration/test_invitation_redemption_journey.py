@@ -16,11 +16,11 @@ def test_redeemed_device_is_listed_and_secrets_stay_out_of_logs(
     invitation_id, token = make_invitation(["volume"])
     caplog.set_level(logging.DEBUG)
     with TestClient(guest_app.app, base_url="https://testserver") as client, TestClient(admin_app.app) as admin:
-        response = client.get(
-            "/invitation", params={"token": token}, follow_redirects=False,
-            headers={"User-Agent": "Kitchen\x07 tablet  " + "x" * 100},
+        response = client.post(
+            "/invitation", json={"token": token},
+            headers={"User-Agent": "Kitchen\x07 tablet  " + "x" * 100, "Origin": "https://testserver"},
         )
-        assert response.status_code == 303
+        assert response.status_code == 204
         access = response.cookies["gp_access"]
         client.get("/api/v1/session", headers={"Cookie": f"gp_access={access}"})
         listed = admin.get("/api/v1/admin/devices", headers=ADMIN).json()["items"]

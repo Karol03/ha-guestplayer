@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.api.origin import require_csrf
 from app.auth.session import require_player
 from app.services.ma_proxy import PLAYER_ACTIONS, InvalidParams, RateLimited, ma_proxy
 
@@ -17,7 +18,8 @@ class PlayerAction(BaseModel):
 
 
 def player_device(request: Request) -> dict[str, Any]:
-    """Every player endpoint needs a valid access token; without one the answer is 401."""
+    """Require a valid access token and protect mutations before using it."""
+    require_csrf(request)
     return require_player(request)
 
 

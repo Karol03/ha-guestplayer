@@ -1,3 +1,4 @@
+import pytest
 from app.guest_app import app
 from conftest import connected_state
 from fastapi.testclient import TestClient
@@ -17,9 +18,33 @@ def test_actions_reach_ma_only_with_privilege(fake_ma, issue_access) -> None:
         assert response.status_code == 200
         assert response.json() == {"applied": False, "status": "ok"}
         for headers in ({}, {"Cookie": "gp_access=bad"}):
-            response = client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"})
+            response = client.post("/api/v1/player/actions", headers={**headers, "Origin": "http://testserver"},
+                                   json={"action": "pause"})
             assert response.status_code == 401
         assert fake_ma.commands_named("player_queues/pause") == []
+
+
+@pytest.mark.parametrize("origin", [None, "null", "https://music.example", "http://music.example",
+                                   "http://music.example:8443/path", "http://[broken"])
+def test_actions_reject_missing_or_mismatched_origins(fake_ma, issue_access, origin) -> None:
+    headers = issue_access(["stop"])[0]
+    del headers["Origin"]
+    if origin is not None:
+        headers["Origin"] = origin
+    with TestClient(app, base_url="http://music.example:8443") as client:
+        connected_state(client, headers)
+        refused = client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"})
+        assert refused.status_code == 403
+        assert fake_ma.commands_named("player_queues/pause") == []
+        applied = client.post("/api/v1/player/actions", headers={**headers, "Origin": "http://music.example:8443"},
+                              json={"action": "pause"})
+        assert applied.json()["applied"] is True
+
+
+def test_actions_reject_scheme_mismatch_and_untrusted_forwarded_proto(issue_access) -> None:
+    headers = {**issue_access(["stop"])[0], "Origin": "https://testserver", "X-Forwarded-Proto": "https"}
+    with TestClient(app) as client:
+        assert client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"}).status_code == 403
 
 
 def test_volume_and_seek_are_mapped(fake_ma, issue_access) -> None:

@@ -12,7 +12,7 @@ def test_player_endpoints_require_a_valid_token(fake_ma, issue_access) -> None:
                 response = client.get(path, headers=anonymous)
                 assert response.status_code == 401
                 assert "connection" not in response.text
-            assert client.post("/api/v1/player/actions", headers=anonymous,
+            assert client.post("/api/v1/player/actions", headers={**anonymous, "Origin": "http://testserver"},
                                json={"action": "pause"}).status_code == 401
     assert fake_ma.commands_named("player_queues/pause") == []
 

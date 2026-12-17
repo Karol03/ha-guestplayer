@@ -22,16 +22,20 @@ def test_websocket_handshake_without_valid_cookie_is_closed() -> None:
     with TestClient(app) as client:
         for headers in ({}, {"X-HA-User": "user"}, {"Cookie": "gp_access=bad"}):
             with pytest.raises(WebSocketDisconnect) as closed, client.websocket_connect(
-                "/api/v1/playback/ws", headers=headers
+                "/api/v1/playback/ws", headers={**headers, "Origin": "http://testserver"}
             ):
                 pass
             assert closed.value.code == 4401
 
 
-def test_websocket_rejects_cross_site_origin(player_headers) -> None:
+@pytest.mark.parametrize("origin", [None, "https://evil.example", "https://testserver"])
+def test_websocket_rejects_missing_or_mismatched_origin(player_headers, origin) -> None:
+    headers = {key: value for key, value in player_headers.items() if key != "Origin"}
+    if origin is not None:
+        headers["Origin"] = origin
     with TestClient(app) as client:
         with pytest.raises(WebSocketDisconnect) as closed, client.websocket_connect(
-            "/api/v1/playback/ws", headers={**player_headers, "Origin": "https://evil.example"}
+            "/api/v1/playback/ws", headers=headers
         ):
             pass
         assert closed.value.code == 4403
@@ -75,7 +79,9 @@ def test_pending_authentication_consumes_connection_slots(
                 return {"type": "websocket.connect"}
 
             socket = WebSocket(
-                {"type": "websocket", "client": (ip, 1234), "headers": []}, receive, send
+                {"type": "websocket", "client": (ip, 1234), "scheme": "ws",
+                 "headers": [(b"host", b"testserver"), (b"origin", b"http://testserver")]},
+                receive, send,
             )
             await guest_app.playback_socket(socket)
             return closed[0]

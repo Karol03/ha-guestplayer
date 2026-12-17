@@ -22,6 +22,7 @@ def _headers() -> dict[str, str]:
     return {
         "X-HA-Verified-User": "admin",
         "X-HA-Verified-Source": "supervisor",
+        "X-GuestPlayer-CSRF": "1",
     }
 
 
@@ -128,14 +129,13 @@ def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, mo
             },
         ).json()
         sleep(1.2)
-        redeemed = guest.get(
-            "/invitation", params={"token": created["token"]},
-            headers={"User-Agent": "Kitchen tablet"}, follow_redirects=False,
-        )
-        assert redeemed.status_code == 303
+        body = {"token": created["token"]}
+        headers = {"User-Agent": "Kitchen tablet", "Origin": "https://testserver"}
+        redeemed = guest.post("/invitation", json=body, headers=headers)
+        assert redeemed.status_code == 204
         cookie = {"Cookie": f"gp_access={redeemed.cookies['gp_access']}"}
         guest.cookies.clear()  # a second, different device tries the exhausted invitation
-        exhausted = guest.get("/invitation", params={"token": created["token"]}, follow_redirects=False)
+        exhausted = guest.post("/invitation", json=body, headers=headers)
         assert exhausted.status_code == 404
         device = client.get("/api/v1/admin/devices", headers=_headers()).json()["items"][0]
         assert device["name"] == "Kitchen tablet"

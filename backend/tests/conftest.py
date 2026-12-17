@@ -72,7 +72,7 @@ def issue_access():
                 (device_id, "Test browser", generate_device_key(), invitation_id, now,
                  hash_token(token), now),
             )
-        return {"Cookie": f"{COOKIE_NAME}={token}"}, device_id, invitation_id
+        return {"Cookie": f"{COOKIE_NAME}={token}", "Origin": "http://testserver"}, device_id, invitation_id
 
     return issue
 

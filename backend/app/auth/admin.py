@@ -6,8 +6,9 @@ import json
 import os
 from typing import Annotated
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
+from app.api.origin import require_csrf
 from app.core import connect, record_event
 
 ADMIN_GROUP = "system-admin"
@@ -52,6 +53,7 @@ def parse_admin_ids(raw: str | None) -> set[str]:
 
 
 def admin_access(
+    request: Request,
     x_ha_verified_user: Annotated[str | None, Header()] = None,
     x_ha_verified_source: Annotated[str | None, Header()] = None,
     x_ingress_token: Annotated[str | None, Header()] = None,
@@ -59,3 +61,4 @@ def admin_access(
 ) -> None:
     """FastAPI dependency for every administrator route."""
     require_admin(x_ha_verified_user, x_ha_verified_source, x_ingress_token, x_ha_verified_groups)
+    require_csrf(request, ingress=True)

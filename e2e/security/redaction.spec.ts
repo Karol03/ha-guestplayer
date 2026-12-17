@@ -31,14 +31,38 @@ test("player API does not accept legacy header identities", async ({ request }) 
   expect(await response.text()).not.toContain("e2e-active-device");
 });
 
-test("redeemed invitation and access tokens never appear in admin lists", async ({ request }) => {
-  const redeemed = await request.get("/invitation?token=e2e-active-token", {
+test("legacy links redeem in the browser without exposing tokens in admin lists", async ({ page, request }) => {
+  const origin = "https://127.0.0.1:8000";
+  const legacy = await request.get("/invitation?token=e2e-active-token", {
+    headers: { "X-Forwarded-Proto": "https" },
     maxRedirects: 0,
-    // The local test client stands in for the TLS-terminating proxy.
-    headers: { "User-Agent": "Redaction Tablet", "X-Forwarded-Proto": "https" },
   });
-  expect(redeemed.status()).toBe(303);
-  const accessToken = /gp_access=([^;]+)/.exec(redeemed.headers()["set-cookie"] ?? "")?.[1];
+  expect(legacy.status()).toBe(303);
+  expect(legacy.headers()["set-cookie"]).toBeUndefined();
+  const location = legacy.headers()["location"];
+  expect(location).toBe("/invitation#token=e2e-active-token");
+
+  await page.route(`${origin}/**`, async (route) => {
+    // Stand in for a TLS-terminating proxy without altering the browser's Origin header.
+    const response = await route.fetch({
+      url: route.request().url().replace(origin, "http://127.0.0.1:8000"),
+      headers: {
+        ...await route.request().allHeaders(),
+        "user-agent": "Redaction Tablet",
+        "X-Forwarded-Proto": "https",
+      },
+      maxRedirects: 0,
+    });
+    await route.fulfill({ response });
+  });
+  const redemption = page.waitForResponse((response) =>
+    response.url() === `${origin}/invitation` && response.request().method() === "POST",
+  );
+  await page.goto(`${origin}${location}`);
+  const redeemed = await redemption;
+  expect(redeemed.status()).toBe(204);
+  await page.waitForURL(`${origin}/`);
+  const accessToken = (await page.context().cookies(origin)).find(({ name }) => name === "gp_access")?.value;
   expect(accessToken).toBeTruthy();
 
   const admin = { "X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor" };
@@ -51,6 +75,7 @@ test("redeemed invitation and access tokens never appear in admin lists", async 
     expect(body).not.toContain("e2e-active-token");
     expect(body).not.toContain("token_hash");
   }
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("the guest server has no admin routes or admin frontend", async ({ request }) => {

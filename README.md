@@ -27,7 +27,8 @@ required privilege are no-ops (`applied: false`) and never reach Music Assistant
 The player is unavailable (generic 404) without an access token. Guests open the invitation URL
 `<public_url>/invitation#token=<invitation token>`. The token is in the URL fragment, which browsers
 never send to a server, so it does not reach any access log; the page posts it to `POST /invitation`.
-Links in the older `?token=` form still work over HTTPS, and nginx logs requests without query strings.
+Links in the older `?token=` form still work over HTTPS: they redirect to the fragment form
+without redeeming the invitation on `GET`. nginx logs requests without query strings.
 
 If the invitation is active, within its dates and below its usage limit, the backend registers a
 device (named from the `User-Agent`), issues an access token in the `gp_access` cookie
@@ -35,6 +36,8 @@ device (named from the `User-Agent`), issues an access token in the `gp_access` 
 over HTTP.
 
 - Set `public_url` to an HTTPS address and configure the TLS-terminating proxy in `trusted_proxies`.
+- Guest writes and WebSocket handshakes require an allowed `Origin` (scheme, host, and port).
+  Admin writes through Ingress require `X-GuestPlayer-CSRF: 1`, which the panel sends automatically.
 - The token is re-verified on every page and API call, and every two seconds on open WebSockets,
   so deactivating a device or invitation takes effect almost immediately.
 - Failed redemptions are rate limited per client address (10 failures / 5 minutes); behind a reverse

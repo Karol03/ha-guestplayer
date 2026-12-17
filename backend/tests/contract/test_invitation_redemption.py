@@ -1,19 +1,21 @@
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from app import core, guest_app
 from app.services.access_tokens import redemption_limiter
 from fastapi.testclient import TestClient
 
 
-def _redeem(client, token, **kwargs):
-    return client.get("/invitation", params={"token": token}, follow_redirects=False, **kwargs)
+def _redeem(client, token, headers=None):
+    return client.post("/invitation", json={"token": token},
+                       headers={"Origin": str(client.base_url).rstrip("/"), **(headers or {})})
 
 
 def test_successful_redemption_sets_hardened_cookie_and_registers_device(make_invitation) -> None:
     invitation_id, token = make_invitation(["volume"])
     with TestClient(guest_app.app, base_url="https://testserver") as client:
         response = _redeem(client, token, headers={"User-Agent": "TestAgent/1.0"})
-        assert response.status_code == 303
-        assert response.headers["location"] == "/"
+        assert response.status_code == 204
         assert response.headers["cache-control"] == "no-store"
         cookie = response.headers["set-cookie"]
         for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", "Max-Age="):
@@ -74,9 +76,9 @@ def test_redeeming_again_with_valid_cookie_does_not_consume_use(make_invitation)
         first = _redeem(client, token)
         cookie = {"Cookie": f"gp_access={first.cookies['gp_access']}"}
         again = _redeem(client, token, headers=cookie)
-        assert again.status_code == 303 and "set-cookie" not in again.headers
+        assert again.status_code == 204 and "set-cookie" not in again.headers
         different = _redeem(client, other, headers=cookie)
-        assert different.status_code == 303 and "set-cookie" in different.headers
+        assert different.status_code == 204 and "set-cookie" in different.headers
     with core.connect() as db:
         assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (other_id,)).fetchone()[0] == 1
@@ -92,8 +94,8 @@ def test_http_invitation_requests_are_rejected_without_consuming_a_use(
         headers = {"X-Forwarded-Proto": "https"}
         for response in (
             client.get("/invitation", headers=headers),
+            client.get("/invitation", params={"token": token}, headers=headers),
             _redeem(client, token, headers=headers),
-            client.post("/invitation", json={"token": token}, headers=headers),
         ):
             assert response.status_code == 404
             assert "set-cookie" not in response.headers
@@ -126,7 +128,7 @@ def test_fragment_link_page_never_needs_the_token_in_the_url(make_invitation) ->
         page = client.get("/invitation")
         assert page.status_code == 200
         assert "location.hash" in page.text
-        assert page.headers["referrer-policy"] == "no-referrer"
+        assert page.headers["referrer-policy"] == "same-origin"
         assert "script-src 'sha256-" in page.headers["content-security-policy"]
         assert "set-cookie" not in page.headers
 
@@ -134,24 +136,41 @@ def test_fragment_link_page_never_needs_the_token_in_the_url(make_invitation) ->
 def test_fragment_link_redeems_by_post(make_invitation) -> None:
     invitation_id, token = make_invitation(["volume"])
     with TestClient(guest_app.app, base_url="https://testserver") as client:
-        redeemed = client.post("/invitation", json={"token": token})
+        redeemed = _redeem(client, token)
         assert redeemed.status_code == 204
         cookie = redeemed.headers["set-cookie"]
         for part in ("gp_access=", "HttpOnly", "Secure", "SameSite=lax"):
             assert part in cookie
         assert client.get("/api/v1/session").status_code == 200
-        again = client.post("/invitation", json={"token": token})
+        again = _redeem(client, token)
         assert again.status_code == 204  # same invitation on the same device: no second use
-        assert client.post("/invitation", json={"token": "does-not-exist"}).status_code == 404
+        assert _redeem(client, "does-not-exist").status_code == 404
     with core.connect() as db:
         assert db.execute("SELECT usage_count FROM invitations WHERE id=?",
                           (invitation_id,)).fetchone()[0] == 1
 
 
-def test_fragment_redemption_rejects_cross_site_posts(make_invitation) -> None:
-    _, token = make_invitation()
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}])
+def test_fragment_redemption_requires_an_allowed_origin(make_invitation, headers) -> None:
+    invitation_id, token = make_invitation()
     with TestClient(guest_app.app, base_url="https://testserver") as client:
-        response = client.post("/invitation", json={"token": token},
-                               headers={"Origin": "https://evil.example"})
+        response = client.post("/invitation", json={"token": token}, headers=headers)
         assert response.status_code == 404
         assert "set-cookie" not in response.headers
+    with core.connect() as db:
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 0
+
+
+def test_legacy_link_redirects_to_fragment_without_redeeming(make_invitation) -> None:
+    invitation_id, token = make_invitation()
+    with TestClient(guest_app.app, base_url="https://testserver") as client:
+        response = client.get("/invitation", params={"token": token}, follow_redirects=False)
+        assert response.status_code == 303
+        assert "set-cookie" not in response.headers
+        location = urlsplit(response.headers["location"])
+        assert location.path == "/invitation" and not location.query
+        fragment = parse_qs(location.fragment)
+        assert fragment == {"token": [token]}
+        with core.connect() as db:
+            assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 0
+        assert _redeem(client, fragment["token"][0]).status_code == 204

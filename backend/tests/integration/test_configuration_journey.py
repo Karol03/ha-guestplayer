@@ -7,7 +7,9 @@ def test_admin_configuration_round_trip() -> None:
     with connect() as db:
         db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
     with TestClient(app) as client:
-        headers = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor"}
+        headers = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor",
+                   "X-GuestPlayer-CSRF": "1", "Sec-Fetch-Site": "same-origin",
+                   "Origin": "https://ha.example:8123"}
         saved = client.put("/api/v1/admin/config", headers=headers,
                            json={"public_player_enabled": False, "allowed_admin_ids": ["admin"]})
         assert saved.status_code == 200

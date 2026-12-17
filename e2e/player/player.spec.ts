@@ -7,7 +7,10 @@ test("player page is not available without an access token", async ({ page }) =>
 });
 
 test("invalid invitation is refused without a cookie", async ({ request }) => {
-  const response = await request.get("/invitation?token=not-a-real-token", { maxRedirects: 0 });
+  const response = await request.post("/invitation", {
+    data: { token: "not-a-real-token" },
+    headers: { "X-Forwarded-Proto": "https", Origin: "https://127.0.0.1:8000" },
+  });
   expect(response.status()).toBe(404);
   expect(response.headers()["set-cookie"]).toBeUndefined();
 });
