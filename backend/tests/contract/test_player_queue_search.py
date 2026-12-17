@@ -14,6 +14,28 @@ def test_queue_and_search_are_empty_when_denied(fake_ma, issue_access) -> None:
     assert fake_ma.commands_named("music/search") == []
 
 
+def test_search_preserves_polish_input_and_metadata(fake_ma, issue_access, monkeypatch) -> None:
+    headers = issue_access(["search"])[0]
+    title, artist = "Zażółć gęślą jaźń", "Łąki Łan"
+    query = f"{title} + & %"
+    reply = fake_ma._reply
+
+    def polish_reply(message: dict) -> dict:
+        response = reply(message)
+        if message["command"] == "music/search":
+            response["result"]["tracks"][0].update(name=title, artists=[{"name": artist}])
+        return response
+
+    monkeypatch.setattr(fake_ma, "_reply", polish_reply)
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        response = client.get("/api/v1/player/search", params={"q": query}, headers=headers)
+        assert response.status_code == 200
+        track = response.json()["tracks"][0]
+        assert (track["title"], track["artist"]) == (title, artist)
+    assert [args["search_query"] for args in fake_ma.commands_named("music/search")] == [query]
+
+
 def test_queue_search_and_operations(fake_ma, issue_access) -> None:
     headers = issue_access(["search", "queue_add", "queue_visibility", "queue_edit", "queue_clear"])[0]
     with TestClient(app) as client:

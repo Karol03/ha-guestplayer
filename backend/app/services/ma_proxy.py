@@ -39,6 +39,9 @@ SEARCH_LIMIT = 10
 # Per device: Music Assistant searches hit external providers, so they are limited harder.
 SEARCHES_PER_MINUTE = 20
 ACTIONS_PER_MINUTE = 60
+# After an action a device's next actions are ignored for this long. The player app waits 1 s,
+# so a little network jitter between two of its requests is never mistaken for a burst.
+ACTION_COOLDOWN_SECONDS = 0.75
 # add_to_queue accepts only URIs that search recently returned to the same device.
 OFFERED_TTL_SECONDS = 3600.0
 OFFERED_PER_DEVICE = 300
@@ -76,6 +79,7 @@ class ActionResult:
 
 
 NOOP = ActionResult(False, "ok")
+COOLING_DOWN = ActionResult(False, "rate_limited", "wait a moment before the next action")
 
 
 
@@ -219,6 +223,8 @@ class MusicAssistantProxy:
         self._offered: dict[str, OrderedDict[str, float]] = {}
         self.search_limiter = SlidingWindowLimiter(SEARCHES_PER_MINUTE, 60.0)
         self.action_limiter = SlidingWindowLimiter(ACTIONS_PER_MINUTE, 60.0)
+        # device id -> monotonic time of its last accepted action
+        self._last_action: dict[str, float] = {}
         # Called with health() whenever the connection status changes, so another process
         # (the admin app) can show it without connecting to Music Assistant itself.
         self.on_health: Callable[[dict[str, Any]], None] | None = None
@@ -520,6 +526,8 @@ class MusicAssistantProxy:
         privilege = ACTION_PRIVILEGES[action]
         if self.status == STATUS_UNCONFIGURED or not has_privilege(device, privilege):
             return NOOP
+        if not self._start_action(device["device_id"]):
+            return COOLING_DOWN
         self.action_limiter.check(device["device_id"])  # raises RateLimited
         if action == "add_to_queue" and not self.was_offered(device["device_id"], params["uri"]):
             raise InvalidParams("uri must come from a search result")
@@ -539,6 +547,18 @@ class MusicAssistantProxy:
             return ActionResult(False, "error", "music assistant could not perform the action")
         logger.info("action %s applied", action)
         return ActionResult(True)
+
+    def _start_action(self, device_id: str) -> bool:
+        """Accept an action unless the device sent one moments ago; ignored ones do not extend the pause."""
+        now = time.monotonic()
+        last = self._last_action.get(device_id)
+        if last is not None and now - last < ACTION_COOLDOWN_SECONDS:
+            return False
+        self._last_action[device_id] = now
+        if len(self._last_action) > 1000:
+            self._last_action = {d: t for d, t in self._last_action.items()
+                                 if now - t < ACTION_COOLDOWN_SECONDS}
+        return True
 
     def _build(self, action: str, params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         player_id = self.player["player_id"]

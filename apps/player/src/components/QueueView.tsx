@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
+import { useMessages } from "../localization/LocaleProvider";
 import { can } from "../services/playerApi";
 import type { Privilege, QueueItem } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
@@ -31,6 +32,7 @@ type Preview = { id: string } & (
 const GESTURE_SLOP = 10;
 
 export function QueueView({ privileges, queue, disabled, onAction }: Props) {
+  const text = useMessages();
   const edit = can(privileges, "queue_edit");
   const clear = can(privileges, "queue_clear");
   const gesture = useRef<Gesture | null>(null);
@@ -162,15 +164,15 @@ export function QueueView({ privileges, queue, disabled, onAction }: Props) {
     rows.splice(preview.target, 0, rows.splice(from, 1)[0]);
   }
 
-  return <section aria-label="Queue" className="queue" onPointerMove={move} onPointerUp={finish}
+  return <section aria-label={text.queue} className="queue" onPointerMove={move} onPointerUp={finish}
     onPointerCancel={cancel} onLostPointerCapture={cancel}>
-    <h2>Queue <small aria-hidden="true">{String(queue.length).padStart(2, "0")}</small></h2>
-    {rows.length === 0 ? <p className="notice">Queue is empty.</p> : <>
+    <h2>{text.queue} <small aria-hidden="true">{String(queue.length).padStart(2, "0")}</small></h2>
+    {rows.length === 0 ? <p className="notice">{text.queueEmpty}</p> : <>
       {!disabled && (clear || edit) && <p className="queue-hint">
-        {clear && "Swipe left or right to remove."}{clear && edit && " "}{edit && "Drag the handle to reorder."}
+        {clear && text.swipeToRemove}{clear && edit && " "}{edit && text.dragToReorder}
       </p>}
       <SongList>{rows.map((item, index) => {
-        const title = item.title || "Unknown title";
+        const title = item.title || text.unknownTitle;
         const active = preview?.id === item.queue_item_id ? preview : null;
         const swiping = active?.kind === "swipe";
         return <li key={item.queue_item_id} data-queue-id={item.queue_item_id}
@@ -182,11 +184,11 @@ export function QueueView({ privileges, queue, disabled, onAction }: Props) {
           onKeyDown={event => keyDown(event, item.queue_item_id)}>
           <small aria-hidden="true">{String(index + 1).padStart(2, "0")}</small>
           <div className="song-text"><b>{title}</b>{item.artist && <span>{item.artist}</span>}</div>
-          {edit && <button type="button" className="queue-grip" disabled={disabled} aria-label={`Reorder ${title}`}
+          {edit && <button type="button" className="queue-grip" disabled={disabled} aria-label={text.reorder(title)}
             aria-keyshortcuts={clear ? "ArrowUp ArrowDown Delete" : "ArrowUp ArrowDown"}><PlayerIcon name="grip" /></button>}
         </li>;
       })}</SongList>
     </>}
-    {clear && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>Clear queue</button>}
+    {clear && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>{text.clearQueue}</button>}
   </section>;
 }

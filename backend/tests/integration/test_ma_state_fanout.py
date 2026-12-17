@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from app.guest_app import app
 from conftest import connected_state, wait_until
@@ -109,6 +111,25 @@ def test_websocket_actions_reply_with_results(fake_ma, issue_access) -> None:
             assert results["3"]["status"] == "error"
         wait_until(lambda: fake_ma.commands_named("player_queues/pause"))
         assert fake_ma.commands_named("player_queues/next") == []
+
+
+def test_playback_websocket_preserves_polish_text_in_both_directions(fake_ma, issue_access) -> None:
+    headers = issue_access(["playback_control", "queue_visibility"])[0]
+    request_id, title = "żądanie-Łódź", "Zażółć gęślą jaźń"
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
+            socket.send_json({"type": "subscribe"})
+            receive_until(socket, lambda m: m["type"] == "state")
+            socket.send_text(json.dumps({"type": "action", "id": request_id, "action": "pause"},
+                                        ensure_ascii=False))
+            result = receive_until(socket, lambda m: m["type"] == "result")
+            assert (result["id"], result["applied"]) == (request_id, True)
+
+            fake_ma.items.append({"queue_item_id": "ł", "name": title})
+            fake_ma.push("queue_items_updated", None, "p1")
+            state = receive_until(socket, lambda m: m["type"] == "state" and len(m["queue"]) == 3)
+            assert (state["queue"][2]["queue_item_id"], state["queue"][2]["title"]) == ("ł", title)
 
 
 def test_malformed_websocket_message_closes_the_socket(fake_ma, issue_access) -> None:

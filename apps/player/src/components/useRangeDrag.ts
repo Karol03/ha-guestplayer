@@ -1,16 +1,49 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, PointerEvent } from "react";
 
-export function useRangeDrag(onChange: (value: number) => Promise<void>, commitOnRelease = false) {
+// How long a sent value is shown at most while waiting for the player to confirm it.
+export const HOLD_MS = 4000;
+
+interface Options {
+  // Send the value only when the pointer is released, not on every step of a drag.
+  commitOnRelease?: boolean;
+  // The value the player currently reports.
+  live?: number | null;
+  // Whether the reported value confirms the sent target (baseline: what was reported when it was sent).
+  settled?: (live: number, target: number, baseline: number | null) => boolean;
+}
+
+interface Pending { value: number; baseline: number | null }
+
+/**
+ * A range input that previews the dragged value and, once sent, keeps showing it until the
+ * player reports it: Music Assistant echoes the old value for a moment before the new one.
+ * onChange returns null when the value was not sent (for example during the action cooldown),
+ * otherwise a promise that resolves false when the action failed.
+ */
+export function useRangeDrag(onChange: (value: number) => Promise<boolean> | null, options: Options = {}) {
+  const { commitOnRelease = false, live = null, settled = (now, target) => now === target } = options;
   const active = useRef<{ value: number | null; listeners: AbortController } | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  const [pending, setPending] = useState<{ value: number } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   useEffect(() => () => active.current?.listeners.abort(), []);
 
+  const release = (change: Pending) => setPending(current => current === change ? null : current);
+  useEffect(() => {
+    if (pending && live != null && settled(live, pending.value, pending.baseline)) release(pending);
+  });
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => release(pending), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
+
   function apply(value: number) {
-    const change = { value };
+    const sent = onChange(value);
+    if (!sent) return;
+    const change = { value, baseline: live };
     setPending(change);
-    void onChange(value).finally(() => setPending(current => current === change ? null : current));
+    void sent.then(ok => { if (!ok) release(change); }, () => release(change));
   }
 
   function finish(commit = false) {

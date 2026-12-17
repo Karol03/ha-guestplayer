@@ -3,6 +3,7 @@ import asyncio
 import pytest
 from app.services.invitations import PRIVILEGES
 from app.services.ma_proxy import (
+    ACTION_COOLDOWN_SECONDS,
     ACTIONS_PER_MINUTE,
     SEARCHES_PER_MINUTE,
     InvalidParams,
@@ -226,3 +227,21 @@ def test_track_position_advances_while_playing(monkeypatch) -> None:
     assert proxy._track()["position_seconds"] == 200  # never past the end of the track
     proxy.queue_state = {**proxy.queue_state, "state": "paused"}
     assert proxy._track()["position_seconds"] == 10
+
+
+@pytest.mark.action_cooldown
+def test_actions_right_after_another_are_ignored_per_device(monkeypatch) -> None:
+    proxy, stub = make_proxy()
+    now = 100.0
+    monkeypatch.setattr("app.services.ma_proxy.time.monotonic", lambda: now)
+    guest, other = device("playback_control"), {**device("playback_control"), "device_id": "d2"}
+    assert asyncio.run(proxy.perform(guest, "play", {})).applied
+    ignored = asyncio.run(proxy.perform(guest, "pause", {}))
+    assert (ignored.applied, ignored.status) == (False, "rate_limited")
+    assert asyncio.run(proxy.perform(other, "pause", {})).applied  # other devices are not held up
+    now += ACTION_COOLDOWN_SECONDS - 0.01
+    assert not asyncio.run(proxy.perform(guest, "pause", {})).applied  # ignored attempts do not extend it
+    now += 0.01
+    assert asyncio.run(proxy.perform(guest, "pause", {})).applied
+    assert [command for command, _ in stub.calls] == [
+        "player_queues/play", "player_queues/pause", "player_queues/pause"]

@@ -10,6 +10,23 @@
 }
 
 .player :where(h1, h2, p, ol) { margin: 0; padding: 0; }
+.language-selector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: .875rem;
+}
+.language-selector select {
+  min-height: 44px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  padding-inline: 8px;
+}
 .track-title {
   font-size: clamp(4rem, 29vw, 10rem);
   line-height: .97;

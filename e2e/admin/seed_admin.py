@@ -57,6 +57,8 @@ with main.connect() as db:
         [
             (str(uuid4()), "E2E Active Device", "e2e-active-device-key", "e2e-active", 1, now_iso, None,
              hash_token("e2e-active-device-token"), now_iso),
+            (str(uuid4()), "E2E Player Volume Device", "e2e-player-volume-device-key", "e2e-active", 1,
+             now_iso, None, hash_token("e2e-player-volume-device-token"), now_iso),
             (str(uuid4()), "E2E Deletion Device", "e2e-delete-device-key", "e2e-delete", 1, now_iso, None,
              hash_token("e2e-delete-device-token"), now_iso),
             (str(uuid4()), "E2E Exhausted Device", "e2e-exhausted-device-key", "e2e-exhausted", 1, now_iso, None,

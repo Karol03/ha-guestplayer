@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useMessages } from "../localization/LocaleProvider";
 import { searchMusic } from "../services/playerApi";
 import type { SearchItem } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
@@ -11,16 +12,16 @@ interface Props {
 }
 
 export function SearchAdd({ canAdd, disabled, onAction }: Props) {
+  const text = useMessages();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchItem[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const submitSearch = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const term = query.trim();
     if (!term || disabled) {
-      setLoading(false);
+      setStatus(current => current === "loading" ? "idle" : current);
       return;
     }
 
@@ -30,18 +31,17 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
       if (pending) return;
       clearTimeout(timer);
       pending = true;
-      setLoading(true);
+      setStatus("loading");
       setResults([]);
-      setError("");
       void searchMusic(term).then(found => {
         if (!active) return;
         setResults([...found.tracks, ...found.albums, ...found.playlists]);
+        setStatus("done");
       }).catch(() => {
         if (!active) return;
-        setError("Search failed. Please try again.");
+        setStatus("error");
       }).finally(() => {
         pending = false;
-        if (active) setLoading(false);
       });
     };
     const timer = setTimeout(runSearch, 2000);
@@ -53,24 +53,24 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
     };
   }, [query, disabled]);
 
-  return <section aria-label={canAdd ? "Add to queue" : "Search music"}>
+  return <section aria-label={canAdd ? text.addToQueue : text.searchMusic}>
     <form role="search" className="search-row" onSubmit={event => {
       event.preventDefault();
       submitSearch.current?.();
     }}>
-      <input type="search" enterKeyHint="search" aria-label={canAdd ? "Find music to queue" : "Find music"} value={query} onChange={event => {
+      <input type="search" enterKeyHint="search" aria-label={canAdd ? text.findMusicToQueue : text.findMusic} value={query} onChange={event => {
         setQuery(event.target.value);
         setResults([]);
-        setError("");
-        setLoading(false);
-      }} placeholder="Title or artist" />
+        setStatus("idle");
+      }} placeholder={text.titleOrArtist} />
     </form>
-    {error && <p role="alert" className="notice">{error}</p>}
-    {loading && <p role="status" className="search-loading">Searching...</p>}
-    {results.length > 0 && <SongList label="Search results">{results.map(item => <li className="song" key={item.uri}>
-      <div className="song-text"><b>{item.title || "Unknown title"}</b>{item.artist && <span>{item.artist}</span>}</div>
+    {status === "error" && <p role="alert" className="notice">{text.searchFailed}</p>}
+    {status === "loading" && <p role="status" className="search-loading">{text.searching}</p>}
+    {status === "done" && results.length === 0 && <p role="status" className="notice">{text.noResults}</p>}
+    {results.length > 0 && <SongList label={text.searchResults}>{results.map(item => <li className="song" key={item.uri}>
+      <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
       {canAdd && <div className="song-actions">
-        <button className="add" aria-label="Add" disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
+        <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
       </div>}
     </li>)}</SongList>}
   </section>;

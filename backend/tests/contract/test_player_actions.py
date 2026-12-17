@@ -24,6 +24,19 @@ def test_actions_reach_ma_only_with_privilege(fake_ma, issue_access) -> None:
         assert fake_ma.commands_named("player_queues/pause") == []
 
 
+def test_http_action_preserves_unicode_queue_identifier(fake_ma, issue_access) -> None:
+    headers = issue_access(["queue_clear"])[0]
+    item_id = "utwór-Łąka"
+    fake_ma.items[0]["queue_item_id"] = item_id
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        response = client.post("/api/v1/player/actions", headers=headers,
+                               json={"action": "remove_item", "params": {"queue_item_id": item_id}})
+        assert response.json() == {"applied": True, "status": "ok"}
+    assert fake_ma.commands_named("player_queues/delete_item") == [
+        {"queue_id": "p1", "item_id_or_index": item_id}]
+
+
 @pytest.mark.parametrize("origin", [None, "null", "https://music.example", "http://music.example",
                                    "http://music.example:8443/path", "http://[broken"])
 def test_actions_reject_missing_or_mismatched_origins(fake_ma, issue_access, origin) -> None:

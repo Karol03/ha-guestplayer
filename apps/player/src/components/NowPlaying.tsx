@@ -1,14 +1,8 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import { useMessages } from "../localization/LocaleProvider";
 import type { MaState } from "../services/playerApi";
 import { useRangeDrag } from "./useRangeDrag";
-
-const MESSAGES: Record<string, string> = {
-  unavailable: "Playback unavailable: reconnecting to Music Assistant...",
-  auth_failed: "Playback unavailable.",
-  unconfigured: "Playback is not configured.",
-  connecting: "Connecting to Music Assistant...",
-};
 
 const format = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds));
@@ -16,6 +10,8 @@ const format = (seconds: number) => {
 };
 
 const TICK_MS = 500;
+// A seek is confirmed once the reported position is near the target.
+const seekSettled = (live: number, target: number) => Math.abs(live - target) <= 2;
 
 // Music Assistant reports the position only on track changes and seeks, so it advances here while playing.
 function useLivePosition(track: MaState["track"], playing: boolean) {
@@ -37,33 +33,34 @@ interface Props {
   state: MaState | null;
   canSeek: boolean;
   disabled: boolean;
-  onSeek: (position: number) => Promise<void>;
+  onSeek: (position: number) => Promise<boolean> | null;
 }
 
 export function NowPlaying({ state, canSeek, disabled, onSeek }: Props) {
+  const text = useMessages();
   const status = state?.connection.status ?? "connecting";
   const track = state?.track;
   const duration = track?.duration;
-  const title = track?.title || "Unknown title";
-  const seek = useRangeDrag(onSeek, true);
+  const title = track?.title || text.unknownTitle;
   const live = useLivePosition(track ?? null, !disabled && state?.player?.state === "playing");
+  const seek = useRangeDrag(onSeek, { commitOnRelease: true, live, settled: seekSettled });
   const position = (canSeek && !disabled ? seek.preview : null) ?? live;
   return <>
-    <section aria-label="Now playing" className="now-playing">
-      {status !== "connected" && <p role="status">{MESSAGES[status]}</p>}
+    <section aria-label={text.nowPlaying} className="now-playing">
+      {status !== "connected" && <p role="status">{text[status]}</p>}
       {status === "connected" && (track
         ? <>
           <h1 className={title.length > 5 ? "track-title long" : "track-title"}>{title}</h1>
-          <p className="track-artist">{track.artist || "Unknown artist"}</p>
+          <p className="track-artist">{track.artist || text.unknownArtist}</p>
         </>
-        : <p>Nothing playing. Add a track using search, or ask the host to start music.</p>)}
+        : <p>{text.nothingPlaying}</p>)}
     </section>
-    {track && duration != null && duration > 0 && <section aria-label="Track progress" className="progress">
+    {track && duration != null && duration > 0 && <section aria-label={text.trackProgress} className="progress">
       {canSeek
-        ? <input type="range" aria-label="Seek" min={0} max={duration} step={1} disabled={disabled}
+        ? <input type="range" aria-label={text.seek} min={0} max={duration} step={1} disabled={disabled}
           style={{ "--percent": `${100 * Math.min(1, Math.max(0, position / duration))}%` } as CSSProperties}
           value={Math.floor(Math.min(position, duration))} {...seek.events} />
-        : <progress aria-label="Playback position" max={duration} value={position} />}
+        : <progress aria-label={text.playbackPosition} max={duration} value={position} />}
       <div className="times">
         <span>{format(position)}</span>
         <span>{format(duration)}</span>

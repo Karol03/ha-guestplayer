@@ -1,22 +1,27 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LanguageSelector } from "../components/LanguageSelector";
 import { NowPlaying } from "../components/NowPlaying";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueView } from "../components/QueueView";
 import { SearchAdd } from "../components/SearchAdd";
+import { useMessages } from "../localization/LocaleProvider";
 import { connectPlayback } from "../services/playbackSocket";
 import { can, getPlayerState, getSession, performAction } from "../services/playerApi";
 import type { MaState, Privilege } from "../services/playerApi";
 
-const ACCESS_ENDED = "Your access has ended. Ask the host for a new invitation link.";
+// After any action the next ones are ignored for a moment (the server enforces a slightly shorter pause).
+export const ACTION_COOLDOWN_MS = 1000;
 const isUnauthorized = (error: unknown) => (error as { status?: number })?.status === 401;
 
 export function PlayerPage() {
+  const text = useMessages();
   const [privileges, setPrivileges] = useState<Privilege[]>([]);
   const [session, setSession] = useState<"loading" | "ok" | "none">("loading");
   const [ma, setMa] = useState<MaState | null>(null);
   const [socketUp, setSocketUp] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"refreshFailed" | "actionFailed" | "actionUnavailable" | null>(null);
   const [accessEnded, setAccessEnded] = useState(false);
+  const lastAction = useRef(-Infinity);
 
   useEffect(() => {
     let stateVersion = 0;
@@ -25,11 +30,11 @@ export function PlayerPage() {
       getPlayerState().then(state => {
         if (requestVersion !== stateVersion) return;
         setMa(state);
-        setError("");
+        setError(null);
       }).catch(e => {
         if (requestVersion !== stateVersion) return;
         if (isUnauthorized(e)) setAccessEnded(true);
-        else setError("Couldn't refresh the player. Please try again.");
+        else setError("refreshFailed");
       });
     };
     getSession().then(s => { setPrivileges(s.privileges ?? []); setSession("ok"); })
@@ -48,32 +53,50 @@ export function PlayerPage() {
     return () => { stateVersion++; connection.close(); };
   }, []);
 
-  async function action(name: string, params: Record<string, unknown> = {}) {
+  async function send(name: string, params: Record<string, unknown>): Promise<boolean> {
     try {
       const result = await performAction(name, params);
-      if (!result.applied && result.status !== "ok") setError(result.message ?? "That didn't work. Please try again.");
-      else setError("");
+      // The server's own cooldown: the action was ignored, which is not worth an error.
+      if (result.status === "rate_limited") return false;
+      if (!result.applied && result.status !== "ok") {
+        setError(result.status === "unavailable" ? "actionUnavailable" : "actionFailed");
+        return false;
+      }
+      setError(null);
+      return true;
     } catch (e) {
       if (isUnauthorized(e)) setAccessEnded(true);
-      else setError("That didn't work. Please try again.");
+      else setError("actionFailed");
+      return false;
     }
   }
 
-  if (accessEnded) return <main className="player"><p role="alert">{ACCESS_ENDED}</p></main>;
-  if (session === "none") return <main className="player"><p role="alert">You need an active invitation to use the player. Ask the host for access.</p></main>;
+  // Returns null when the action is ignored because another one was sent moments ago.
+  function action(name: string, params: Record<string, unknown> = {}): Promise<boolean> | null {
+    const now = performance.now();
+    if (now - lastAction.current < ACTION_COOLDOWN_MS) return null;
+    lastAction.current = now;
+    return send(name, params);
+  }
+
+  if (accessEnded || session === "none") return <main className="player">
+    <LanguageSelector />
+    <p role="alert">{accessEnded ? text.accessEnded : text.invitationRequired}</p>
+  </main>;
   const online = socketUp && ma?.connection.status === "connected";
   const disabled = !online;
   const onAction = (name: string, params?: Record<string, unknown>) => void action(name, params);
   return <main className="player">
-    {session === "loading" && <p role="status">Loading player...</p>}
-    {!socketUp && session === "ok" && <p role="status" className="banner">You're offline. Reconnecting...</p>}
-    {error && <p role="alert" className="banner">{error}</p>}
+    <LanguageSelector />
+    {session === "loading" && <p role="status">{text.loading}</p>}
+    {!socketUp && session === "ok" && <p role="status" className="banner">{text.offline}</p>}
+    {error && <p role="alert" className="banner">{text[error]}</p>}
     <NowPlaying state={ma} canSeek={can(privileges, "seek")} disabled={disabled}
       onSeek={position => action("seek", { position_seconds: position })} />
     <PlaybackControls privileges={privileges} player={ma?.player ?? null} disabled={disabled} onAction={action} />
     {can(privileges, "search") && <SearchAdd canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
     {can(privileges, "queue_visibility")
       ? <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />
-      : can(privileges, "queue_clear") && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>Clear queue</button>}
+      : can(privileges, "queue_clear") && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>{text.clearQueue}</button>}
   </main>;
 }

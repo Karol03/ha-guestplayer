@@ -61,6 +61,93 @@ test("shows the access-ended state when the API answers 401", async () => {
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Your access has ended"));
 });
 
+test("switches language in place and remembers the choice when reopening the player", async () => {
+  let saved: string | null = null;
+  vi.stubGlobal("localStorage", { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } });
+  const fetchMock = stubApi(ALL);
+  const { unmount } = render(<App initialLocale="en" />);
+  await connect();
+  const search = await screen.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Zażółć" } });
+  const selector = screen.getByRole("combobox", { name: "Player language" });
+  selector.focus();
+  const callsBefore = fetchMock.mock.calls.length;
+  fireEvent.change(selector, { target: { value: "pl" } });
+
+  expect(selector).toHaveFocus();
+  expect(document.documentElement).toHaveAttribute("lang", "pl");
+  expect(screen.getByRole("searchbox", { name: "Znajdź muzykę do dodania do kolejki" })).toBe(search);
+  expect(search).toHaveValue("Zażółć");
+  expect(screen.getByLabelText("Kolejka")).toHaveTextContent("One");
+  expect(screen.getByRole("button", { name: "Wstrzymaj" })).toBeEnabled();
+  expect(sockets).toHaveLength(1);
+  expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
+
+  unmount();
+  await act(async () => { render(<App />); });
+  expect(screen.getByRole("combobox", { name: "Język odtwarzacza" })).toHaveValue("pl");
+});
+
+test("switches the access-ended screen even when saving is blocked", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+  const setItem = vi.fn(() => {
+    throw new DOMException("Storage blocked", "QuotaExceededError");
+  });
+  vi.stubGlobal("localStorage", { setItem });
+  render(<App initialLocale="en" />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Your access has ended");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "pl" } });
+  expect(alert).toHaveTextContent("Twój dostęp wygasł");
+  expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+  expect(setItem).toHaveBeenCalledOnce();
+});
+
+test("relocalizes a visible action error without exposing service text", async () => {
+  const fetchMock = stubApi(ALL);
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => url.includes("/actions")
+    ? new Response(JSON.stringify({ applied: false, status: "unavailable", message: "Internal service detail" }))
+    : base(url, init));
+  vi.stubGlobal("localStorage", {});
+  render(<App initialLocale="en" />);
+  await connect();
+  fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Playback is unavailable. Please try again.");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "pl" } });
+  expect(alert).toHaveTextContent("Odtwarzanie jest niedostępne. Spróbuj ponownie.");
+  expect(alert).not.toHaveTextContent("Internal service detail");
+});
+
+test("keeps Polish query and metadata intact and localizes the empty search state", async () => {
+  const fetchMock = stubApi(ALL);
+  const base = fetchMock.getMockImplementation()!;
+  const term = "Zażółć gęślą jaźń + & %";
+  fetchMock.mockImplementation(async (url, init) => {
+    if (!url.includes("/search")) return base(url, init);
+    const tracks = new URL(url, "http://localhost").searchParams.get("q") === term
+      ? [{ uri: "library://track/1", title: "Zażółć gęślą jaźń", artist: "Łąki Łan" }] : [];
+    return new Response(JSON.stringify({ tracks, albums: [], playlists: [] }));
+  });
+  render(<App initialLocale="pl" />);
+  await connect();
+  const search = await screen.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: term } });
+  fireEvent.submit(screen.getByRole("search"));
+  expect(await screen.findByText("Zażółć gęślą jaźń")).toBeVisible();
+  expect(screen.getByText("Łąki Łan")).toBeVisible();
+  expect(search).toHaveValue(term);
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith(`q=${encodeURIComponent(term)}`))).toBe(true);
+
+  fireEvent.change(search, { target: { value: "Brak" } });
+  fireEvent.submit(screen.getByRole("search"));
+  expect(await screen.findByText("Brak wyników.")).toBeVisible();
+
+  pushState({ ...maState, queue: [{ ...maState.queue[0], queue_item_id: "ł", title: "Żółty liść" }] });
+  expect(within(screen.getByLabelText("Kolejka")).getByText("Żółty liść")).toBeVisible();
+});
+
 test("renders sections in order and toggles play/stop", async () => {
   const fetchMock = stubApi(ALL);
   render(<App />);
@@ -384,4 +471,59 @@ test("the track position advances between updates while playing and holds while 
   await act(async () => { vi.advanceTimersByTime(3000); });
   expect(screen.getByText("00:09")).toBeVisible();
   expect(screen.getByLabelText("Seek")).toHaveValue("9");
+});
+
+test("a released volume keeps its value while the player still reports the old one", async () => {
+  const fetchMock = stubApi(["volume"]);
+  render(<App />);
+  await connect();
+  await screen.findByText("30%");
+  const slider = screen.getByLabelText("Player volume");
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: "20" } });
+  await act(async () => { fireEvent.change(slider, { target: { value: "13" } }); });
+  expect(actions(fetchMock)).toEqual([]);
+  await act(async () => { fireEvent.pointerUp(document.body); });
+  expect(actions(fetchMock)).toEqual([{ action: "set_volume", params: { volume: 13 } }]);
+  pushState(maState);
+  expect(slider).toHaveValue("13");
+  expect(screen.getByText("13%")).toBeVisible();
+  pushState({ ...maState, player: { ...maState.player, volume: 13 } });
+  pushState({ ...maState, player: { ...maState.player, volume: 30 } });
+  expect(slider).toHaveValue("30");
+});
+
+test("a released seek keeps its position while the player still reports the old one", async () => {
+  const fetchMock = stubApi(["seek"]);
+  render(<App />);
+  await connect();
+  await screen.findByText("Song");
+  const slider = screen.getByLabelText("Seek");
+  fireEvent.pointerDown(slider);
+  await act(async () => { fireEvent.change(slider, { target: { value: "60" } }); });
+  await act(async () => { fireEvent.pointerUp(document.body); });
+  expect(actions(fetchMock)).toEqual([{ action: "seek", params: { position_seconds: 60 } }]);
+  pushState({ ...maState, track: { ...maState.track, position_seconds: 6 } });
+  expect(slider).toHaveValue("60");
+  pushState({ ...maState, track: { ...maState.track, position_seconds: 60 } });
+  pushState({ ...maState, track: { ...maState.track, position_seconds: 20 } });
+  expect(slider).toHaveValue("20");
+});
+
+test("actions right after another one are ignored for a moment", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const fetchMock = stubApi(ALL);
+  render(<App />);
+  await connect();
+  await screen.findByText("Song");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+  vi.advanceTimersByTime(999);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(actions(fetchMock)).toEqual([{ action: "next", params: {} }]);
+  vi.advanceTimersByTime(1);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(actions(fetchMock)).toEqual([{ action: "next", params: {} }, { action: "stop", params: {} }]));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
