@@ -248,14 +248,49 @@ test("search waits two seconds after the last edit and ignores a cleared query",
   expect(searches()).toEqual([]);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(searches()).toEqual(["/api/v1/player/search?q=portishead"]);
+  expect(screen.getByRole("status")).toHaveTextContent("Searching");
 
   fireEvent.change(input, { target: { value: "" } });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
   await act(async () => {
     resolveSearch(new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [] })));
     await vi.advanceTimersByTimeAsync(2000);
   });
   expect(searches()).toHaveLength(1);
   expect(screen.queryByText("Found")).not.toBeInTheDocument();
+});
+
+test("keyboard search submits immediately and shows loading until results arrive", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  let resolveSearch!: (response: Response) => void;
+  const pendingSearch = new Promise<Response>(resolve => { resolveSearch = resolve; });
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? pendingSearch : base(url, init));
+  const searches = () => fetchMock.mock.calls.map(([url]) => url).filter(url => url.includes("/player/search"));
+
+  render(<App />);
+  await connect();
+  const input = await screen.findByRole("searchbox", { name: "Find music" });
+  const form = screen.getByRole("search");
+  vi.useFakeTimers();
+  fireEvent.change(input, { target: { value: "  portishead  " } });
+  expect(searches()).toEqual([]);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+  fireEvent.submit(form);
+  expect(searches()).toEqual(["/api/v1/player/search?q=portishead"]);
+  expect(input).toHaveAttribute("enterkeyhint", "search");
+  expect(screen.getByRole("status")).toHaveTextContent("Searching");
+  expect(screen.queryByRole("list", { name: "Search results" })).not.toBeInTheDocument();
+  fireEvent.submit(form);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(searches()).toHaveLength(1);
+
+  await act(async () => {
+    resolveSearch(new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [] })));
+  });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Search results" })).toHaveTextContent("Found");
 });
 
 test.each([true, false])("search results respect queue_add=%s", async canAdd => {
@@ -321,6 +356,7 @@ test("a failed search shows an error", async () => {
   fireEvent.change(input, { target: { value: "x" } });
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.getByText("Search failed. Please try again.")).toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 test("shows the no-session state when the session cannot be loaded", async () => {
@@ -334,4 +370,18 @@ test("shows a playback unavailable state", async () => {
   stubApi(["playback_control"], { ...maState, connection: { status: "unavailable", last_synced_at: null }, player: null, track: null });
   render(<App />);
   expect(await screen.findByText(/Playback unavailable/)).toBeInTheDocument();
+});
+
+test("the track position advances between updates while playing and holds while paused", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  stubApi(["seek"]);
+  render(<App />);
+  await connect();
+  await screen.findByText("00:05");
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(screen.getByText("00:08")).toBeVisible();
+  pushState({ ...maState, player: { ...maState.player, state: "paused" }, track: { ...maState.track, position_seconds: 9 } });
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(screen.getByText("00:09")).toBeVisible();
+  expect(screen.getByLabelText("Seek")).toHaveValue("9");
 });

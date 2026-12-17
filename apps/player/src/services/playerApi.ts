@@ -7,7 +7,7 @@ export interface QueueItem { queue_item_id: string; position: number; title: str
 export interface SearchItem { uri: string; title: string | null; artist: string | null }
 export interface MaState {
   connection: { status: ConnectionStatus; last_synced_at: string | null };
-  player: { name: string | null; state: "playing" | "paused" | "idle"; volume: number; muted: boolean } | null;
+  player: { name: string | null; state: "playing" | "paused" | "idle"; volume: number | null; muted: boolean } | null;
   track: { title: string | null; artist: string | null; album: string | null; duration: number | null; position_seconds: number } | null;
   queue: QueueItem[];
 }

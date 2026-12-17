@@ -36,6 +36,8 @@ MA_COMMANDS = {
     "move_item": "player_queues/move_item",
     "set_volume": "players/cmd/volume_set",
     "mute": "players/cmd/volume_mute",
+    "group_volume": "players/cmd/group_volume",
+    "group_mute": "players/cmd/group_volume_mute",
     "search": "music/search",
 }
 

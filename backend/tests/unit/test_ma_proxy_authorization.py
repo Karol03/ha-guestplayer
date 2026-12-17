@@ -188,3 +188,41 @@ def test_resync_logs_player_ids_when_ma_player_id_is_missing_or_wrong(caplog) ->
     caplog.clear()
     asyncio.run(proxy._resync())
     assert proxy.player["player_id"] == "media_player.kitchen" and caplog.text == ""
+
+
+@pytest.mark.parametrize(("player", "expected"), [
+    ({"volume_level": 30, "volume_muted": True}, (30, True)),
+    ({"volume_level": None, "volume_muted": None}, (None, False)),
+    ({}, (None, False)),
+    ({"type": "group", "volume_level": None, "volume_muted": None, "group_volume": 25,
+      "group_volume_muted": True}, (25, True)),
+    ({"type": "player", "group_members": ["p1", "p2"], "volume_level": 10, "group_volume": 40}, (40, False)),
+    ({"type": "group", "volume_level": 15, "group_volume": 0}, (15, False)),
+])
+def test_player_view_reports_the_audible_volume(player, expected) -> None:
+    proxy, _ = make_proxy()
+    proxy.player = {"player_id": "p1", **player}
+    view = proxy._player_view()
+    assert (view["volume"], view["muted"]) == expected
+
+
+def test_group_players_get_group_volume_commands() -> None:
+    proxy, stub = make_proxy()
+    proxy.player = {"player_id": "g1", "type": "group"}
+    assert asyncio.run(proxy.perform(device("volume"), "set_volume", {"volume": 20})).applied
+    assert asyncio.run(proxy.perform(device("playback_control"), "mute", {"muted": True})).applied
+    assert stub.calls == [("players/cmd/group_volume", {"player_id": "g1", "volume_level": 20}),
+                          ("players/cmd/group_volume_mute", {"player_id": "g1", "muted": True})]
+
+
+def test_track_position_advances_while_playing(monkeypatch) -> None:
+    proxy, _ = make_proxy()
+    now = 1000.0
+    monkeypatch.setattr("app.services.ma_proxy.time.time", lambda: now)
+    proxy.queue_state = {"state": "playing", "elapsed_time": 10, "elapsed_time_last_updated": 990.0,
+                         "current_item": {"name": "Song", "duration": 200}}
+    assert proxy._track()["position_seconds"] == 20
+    now = 1500.0
+    assert proxy._track()["position_seconds"] == 200  # never past the end of the track
+    proxy.queue_state = {**proxy.queue_state, "state": "paused"}
+    assert proxy._track()["position_seconds"] == 10

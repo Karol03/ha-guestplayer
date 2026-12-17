@@ -152,6 +152,29 @@ def _album(item: dict[str, Any]) -> str | None:
     return album.get("name") if isinstance(album, dict) else None
 
 
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _is_group(player: dict[str, Any]) -> bool:
+    """A group player or a sync leader: its audible volume is the group volume."""
+    return player.get("type") == "group" or len(player.get("group_members") or []) > 1
+
+
+def player_volume(player: dict[str, Any]) -> tuple[int | None, bool]:
+    """Volume (None when Music Assistant reports none) and mute state the guest should see."""
+    volume = _number(player.get("volume_level"))
+    muted = player.get("volume_muted")
+    if _is_group(player):
+        group_volume = _number(player.get("group_volume"))
+        # Music Assistant reports a missing group volume as 0, so 0 never hides the player's own level.
+        if group_volume is not None and (volume is None or group_volume > 0):
+            volume = group_volume
+        if muted is None:
+            muted = player.get("group_volume_muted")
+    return (None if volume is None else round(volume)), bool(muted)
+
+
 def map_queue_item(item: dict[str, Any], position: int) -> dict[str, Any]:
     return {
         "queue_item_id": str(item.get("queue_item_id", "")),
@@ -262,6 +285,14 @@ class MusicAssistantProxy:
             reason = "ma_player_id is not set" if not preferred else "ma_player_id matches no available player"
             logger.warning("%s; available Music Assistant players: %s", reason, listing)
         player = matching[0] if matching else None
+        if player is not None:
+            # Shown in the add-on log: explains a volume or mute control the guest cannot use.
+            logger.info(
+                "using player %s (type=%s, volume_control=%s, mute_control=%s, volume_level=%s, "
+                "volume_muted=%s, group_volume=%s, group_members=%d)",
+                player.get("player_id"), player.get("type"), player.get("volume_control"),
+                player.get("mute_control"), player.get("volume_level"), player.get("volume_muted"),
+                player.get("group_volume"), len(player.get("group_members") or []))
         if require_full_queue:
             queue_state, queue_items = await self._read_queue(player)
             self.player = player
@@ -340,8 +371,9 @@ class MusicAssistantProxy:
             await self._publish()
         elif event == "queue_time_updated" and self.player and object_id == self.player.get("player_id") \
                 and isinstance(data, int | float):
-            self.queue_state["elapsed_time"] = data
             self.position_at = time.time()
+            self.queue_state["elapsed_time"] = data
+            self.queue_state["elapsed_time_last_updated"] = self.position_at
             await self._publish()
 
     async def _on_status(self, status: str) -> None:
@@ -353,6 +385,24 @@ class MusicAssistantProxy:
         await self._publish()
 
     # views
+    def _elapsed(self, duration: Any) -> float:
+        """Playback position now: Music Assistant only reports it on track changes and seeks."""
+        state = self.queue_state
+        elapsed = _number(state.get("elapsed_time")) or 0.0
+        player = self.player or {}
+        playback = state.get("state") or player.get("playback_state") or player.get("state")
+        if playback == "playing":
+            now = time.time()
+            stamp = _number(state.get("elapsed_time_last_updated"))
+            if stamp is None or stamp > now:
+                stamp = self.position_at or now
+            speed = _number(state.get("playback_speed")) or 1.0
+            elapsed += max(0.0, now - stamp) * max(speed, 0.0)
+        limit = _number(duration)
+        if limit is not None and limit > 0:
+            elapsed = min(elapsed, limit)
+        return round(max(elapsed, 0.0), 1)
+
     def _track(self) -> dict[str, Any] | None:
         current = self.queue_state.get("current_item")
         if not isinstance(current, dict):
@@ -361,20 +411,21 @@ class MusicAssistantProxy:
             "title": current.get("name") or (current.get("media_item") or {}).get("name"),
             "artist": _artist(current), "album": _album(current),
             "duration": current.get("duration"), "image_ref": _image(current),
-            "position_seconds": self.queue_state.get("elapsed_time", 0),
-            "position_at": self.position_at,
+            "position_seconds": self._elapsed(current.get("duration")),
+            "position_at": time.time(),
         }
 
     def _player_view(self) -> dict[str, Any] | None:
         if not self.player:
             return None
+        volume, muted = player_volume(self.player)
         return {
             "player_id": self.player.get("player_id"),
             "name": self.player.get("display_name") or self.player.get("name"),
             "available": self.player.get("available", True),
             "state": self.player.get("playback_state") or self.player.get("state") or "idle",
-            "volume": self.player.get("volume_level", 0),
-            "muted": bool(self.player.get("volume_muted", False)),
+            "volume": volume,
+            "muted": muted,
         }
 
     def _upcoming_items(self) -> list[dict[str, Any]]:
@@ -496,10 +547,13 @@ class MusicAssistantProxy:
             return MA_COMMANDS["clear" if action == "clear_queue" else action], queue
         if action == "seek":
             return MA_COMMANDS["seek"], {**queue, "position": int(params["position_seconds"])}
+        grouped = _is_group(self.player)
         if action == "set_volume":
-            return MA_COMMANDS["set_volume"], {"player_id": player_id, "volume_level": params["volume"]}
+            return (MA_COMMANDS["group_volume" if grouped else "set_volume"],
+                    {"player_id": player_id, "volume_level": params["volume"]})
         if action == "mute":
-            return MA_COMMANDS["mute"], {"player_id": player_id, "muted": params["muted"]}
+            return (MA_COMMANDS["group_mute" if grouped else "mute"],
+                    {"player_id": player_id, "muted": params["muted"]})
         if action == "add_to_queue":
             option = "next" if params["mode"] == "next" else "add"
             return MA_COMMANDS["play_media"], {**queue, "media": params["uri"], "option": option}
