@@ -43,17 +43,17 @@ unavailable until it comes back.
 ### `public_url`
 
 The address guests use to open the player, as they type it in the browser: scheme and host only, no
-path, for example `https://guestplayer.example.com`. It is **required**: the admin panel refuses to
-create invitations until it is set.
+path, for example `https://guestplayer.example.com`. The admin panel requires an HTTPS URL to
+create invitations.
 
 GuestPlayer uses it to:
 
 - build the invitation link and QR code (`https://guestplayer.example.com/invitation#token=…`);
-- mark the access cookie `Secure` when it starts with `https://`;
 - accept WebSocket connections from that origin even when a reverse proxy rewrites the `Host` header.
 
-Use `https://`. Browsers do not send `Secure` cookies over plain HTTP, so after this change the
-player does not work over `http://<IP>:8000` in your local network, only through `public_url`.
+The backend rejects invitation requests over HTTP and always sets a `Secure` access cookie.
+Configure your public reverse proxy to require HTTPS and forward `X-Forwarded-Proto: https`.
+Guests cannot use invitations over `http://<IP>:8000`, even on the local network.
 
 Invitation links contain the address they were created with. If you change `public_url`, create new
 invitations; old links still point to the old address.
@@ -68,11 +68,9 @@ For requests that come from one of these addresses, GuestPlayer believes the pro
 `X-Forwarded-For` (the guest's real IP address) and `X-Forwarded-Proto` (`https`) headers. From any
 other address it ignores them, so nobody can fake them by sending the headers directly.
 
-Why it matters: failed invitation attempts are limited per IP address (10 failures in 5 minutes).
-Without `trusted_proxies`, every guest coming through the proxy has the proxy's address, so ten
-mistyped links from anyone would block invitations for everyone for five minutes.
-
-Leave it empty only when guests connect to port `8000` directly, without any proxy.
+Without `trusted_proxies`, the backend cannot see that the browser used HTTPS and will reject
+invitation requests. Trusting the proxy also lets the backend apply its limit of 10 failed attempts
+in 5 minutes per guest IP, rather than sharing a limit across all guests behind the proxy.
 
 Which address to enter:
 

@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 // Two separate backends share one database: the guest app (public port) and the admin app
 // (Home Assistant ingress port). Specs reach the admin app through ADMIN_URL in e2e/urls.ts.
-const db = "set GUESTPLAYER_DB=.data\\e2e-guestplayer.sqlite3&& set GUESTPLAYER_PUBLIC_URL=http://127.0.0.1:8000&&";
+const db = "set GUESTPLAYER_DB=.data\\e2e-guestplayer.sqlite3&& set GUESTPLAYER_PUBLIC_URL=https://127.0.0.1:8000&&";
 
 export default defineConfig({
   testDir: "./e2e",

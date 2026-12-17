@@ -15,7 +15,7 @@ def test_redeemed_device_is_listed_and_secrets_stay_out_of_logs(
         db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ("admin",))
     invitation_id, token = make_invitation(["volume"])
     caplog.set_level(logging.DEBUG)
-    with TestClient(guest_app.app) as client, TestClient(admin_app.app) as admin:
+    with TestClient(guest_app.app, base_url="https://testserver") as client, TestClient(admin_app.app) as admin:
         response = client.get(
             "/invitation", params={"token": token}, follow_redirects=False,
             headers={"User-Agent": "Kitchen\x07 tablet  " + "x" * 100},

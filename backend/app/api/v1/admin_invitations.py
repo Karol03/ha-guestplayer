@@ -4,6 +4,7 @@ import os
 import sqlite3
 from datetime import UTC, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -64,9 +65,12 @@ def post_deactivate_invitation(invitation_id: str) -> dict[str, str]:
 @router.post("/invitations", dependencies=[Depends(admin_access)])
 def post_invitation(payload: InvitationCreateRequest) -> dict:
     public_url = os.getenv("GUESTPLAYER_PUBLIC_URL", "").strip().rstrip("/")
-    if not public_url:
-        # Without it the admin cannot build a link that guests can open.
-        raise HTTPException(422, "set the public_url add-on option before generating invitations")
+    try:
+        url = urlsplit(public_url)
+    except ValueError:
+        url = None
+    if url is None or url.scheme != "https" or not url.hostname:
+        raise HTTPException(422, "set the public_url add-on option to an HTTPS URL before generating invitations")
     current = datetime.now(UTC)
     try:
         with connect() as db:

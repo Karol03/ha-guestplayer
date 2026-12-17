@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -75,6 +74,9 @@ def _same_invitation(db, invitation_token: str, device: dict | None) -> bool:
 
 def _redeem(request: Request, invitation_token: str, success: Response) -> Response:
     """Shared by both link formats: rate limit, redeem, and set the access cookie on success."""
+    if request.url.scheme != "https":
+        return not_found_page()
+
     client = _client(request)
     retry_after = redemption_limiter.retry_after(client)
     if retry_after is not None:
@@ -97,18 +99,17 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
         return not_found_page()
     access_token, max_age = result
     # Lax, not Strict: guests open the link from chat apps and QR scanners (cross-site), and the
-    # cookie must survive the way home. Secure whenever the browser reached us over HTTPS
-    # or the configured public address is HTTPS, so the token never travels in clear text.
-    public_url = os.getenv("GUESTPLAYER_PUBLIC_URL", "").strip().lower()
-    secure = request.url.scheme == "https" or public_url.startswith("https://")
+    # cookie must survive the way home.
     success.set_cookie(COOKIE_NAME, access_token, max_age=max_age, path="/",
-                       httponly=True, secure=secure, samesite="lax")
+                       httponly=True, secure=True, samesite="lax")
     return success
 
 
 @router.get("/invitation", include_in_schema=False)
 def invitation_page(request: Request, token: str = "") -> Response:
     if not token:
+        if request.url.scheme != "https":
+            return not_found_page()
         return HTMLResponse(_PAGE, headers=_PAGE_HEADERS)
     # Legacy ?token= link. A "+" in an unencoded query string arrives as a space.
     return _redeem(request, token.replace(" ", "+"), _redirect_home())

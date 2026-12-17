@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from time import sleep
 
+import pytest
 from app import admin_app, core, guest_app
 from app.services import invitations as invitation_service
 from fastapi.testclient import TestClient
@@ -115,7 +116,7 @@ def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, mo
     _authorized_database(tmp_path, monkeypatch)
     start = datetime.now(UTC) + timedelta(seconds=1)
     end = start + timedelta(days=1)
-    with TestClient(admin_app.app) as client, TestClient(guest_app.app) as guest:
+    with TestClient(admin_app.app) as client, TestClient(guest_app.app, base_url="https://testserver") as guest:
         created = client.post(
             "/api/v1/admin/invitations",
             headers=_headers(),
@@ -203,9 +204,10 @@ def test_supervisor_groups_must_include_ha_administrator(tmp_path, monkeypatch) 
         assert client.get("/api/v1/admin/config", headers=admin).status_code == 200
 
 
-def test_invitations_need_a_configured_public_url(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("public_url", ["", "http://music.example", "https:///music.example"])
+def test_invitations_need_a_configured_https_public_url(tmp_path, monkeypatch, public_url) -> None:
     _authorized_database(tmp_path, monkeypatch)
-    monkeypatch.delenv("GUESTPLAYER_PUBLIC_URL")
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", public_url)
     start = datetime.now(UTC)
     with TestClient(admin_app.app) as client:
         response = client.post("/api/v1/admin/invitations", headers=_headers(), json={

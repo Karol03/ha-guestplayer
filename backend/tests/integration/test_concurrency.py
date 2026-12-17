@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 def test_concurrent_redemptions_never_exceed_usage_limit(make_invitation) -> None:
     invitation_id, token = make_invitation(usage_limit=1)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="https://testserver") as client:
         def redeem(_):
             return client.get("/invitation", params={"token": token}, follow_redirects=False).status_code
 

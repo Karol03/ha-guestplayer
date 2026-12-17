@@ -34,7 +34,8 @@ test("player API does not accept legacy header identities", async ({ request }) 
 test("redeemed invitation and access tokens never appear in admin lists", async ({ request }) => {
   const redeemed = await request.get("/invitation?token=e2e-active-token", {
     maxRedirects: 0,
-    headers: { "User-Agent": "Redaction Tablet" },
+    // The local test client stands in for the TLS-terminating proxy.
+    headers: { "User-Agent": "Redaction Tablet", "X-Forwarded-Proto": "https" },
   });
   expect(redeemed.status()).toBe(303);
   const accessToken = /gp_access=([^;]+)/.exec(redeemed.headers()["set-cookie"] ?? "")?.[1];
