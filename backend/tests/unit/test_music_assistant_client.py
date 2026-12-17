@@ -62,6 +62,22 @@ def test_handshake_authenticates_and_matches_responses(fake_ma) -> None:
     assert run_client(fake_ma, FakeMusicAssistant.TOKEN, scenario)[0]["player_id"] == "p1"
 
 
+def test_queue_time_event_publishes_playback_progress(fake_ma) -> None:
+    async def scenario(client):
+        proxy = MusicAssistantProxy()
+        await proxy.start(client=client)
+        snapshots = []
+        proxy.subscribe(snapshots.append, lambda: {"privileges": []})
+        await until(lambda: proxy.status == STATUS_CONNECTED)
+        snapshots.clear()
+
+        fake_ma.push("queue_time_updated", 6, "p1")
+        await until(lambda: proxy.queue_state.get("elapsed_time") == 6)
+        assert [snapshot["track"]["position_seconds"] for snapshot in snapshots] == [6]
+
+    run_client(fake_ma, FakeMusicAssistant.TOKEN, scenario)
+
+
 def test_event_overflow_preserves_replies_and_resyncs_on_same_connection(fake_ma, caplog) -> None:
     async def scenario(client):
         proxy = MusicAssistantProxy()

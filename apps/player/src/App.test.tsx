@@ -36,6 +36,10 @@ function stubApi(privileges: string[], state: unknown = maState) {
 const actions = (fetchMock: ReturnType<typeof stubApi>) => fetchMock.mock.calls
   .filter(([url]) => String(url).includes("/player/actions")).map(([, init]) => JSON.parse(String(init?.body)));
 
+const pushState = (state: typeof maState) => act(() => sockets.at(-1)!.onmessage?.({
+  data: JSON.stringify({ type: "state", ...state }),
+}));
+
 test("shows the access-ended state when the API answers 401", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
   render(<App />);
@@ -121,6 +125,62 @@ test("track navigation does not grant seeking or muting, and volume uses whole s
   fireEvent.change(slider, { target: { value: "31" } });
   await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "set_volume", params: { volume: 31 } }));
   expect(screen.queryByLabelText("Queue")).not.toBeInTheDocument();
+});
+
+test("live volume updates remain visible while the volume slider has keyboard focus", async () => {
+  const fetchMock = stubApi(["volume"]);
+  render(<App />);
+  await connect();
+  await screen.findByText("30%");
+  const slider = screen.getByLabelText("Player volume");
+  slider.focus();
+  await act(async () => { fireEvent.change(slider, { target: { value: "31" } }); });
+  expect(actions(fetchMock)).toEqual([{ action: "set_volume", params: { volume: 31 } }]);
+
+  pushState({ ...maState, player: { ...maState.player, volume: 45 } });
+  expect(slider).toHaveValue("45");
+  expect(screen.getByText("45%")).toBeVisible();
+});
+
+test("scrubbing previews the selected position through live updates and seeks once on release", async () => {
+  const fetchMock = stubApi(["seek"]);
+  const base = fetchMock.getMockImplementation()!;
+  let finishSeek!: () => void;
+  const seekResult = new Promise<void>(resolve => { finishSeek = resolve; });
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.includes("/player/actions")) await seekResult;
+    return base(url, init);
+  });
+  render(<App />);
+  await connect();
+  await screen.findByText("Song");
+  const slider = screen.getByLabelText("Seek");
+  fireEvent.pointerDown(slider);
+  await act(async () => { fireEvent.change(slider, { target: { value: "20" } }); });
+  pushState({ ...maState, track: { ...maState.track, position_seconds: 6 } });
+  expect(slider).toHaveValue("20");
+  expect(screen.getByText("00:20")).toBeVisible();
+  await act(async () => { fireEvent.change(slider, { target: { value: "42" } }); });
+  expect(actions(fetchMock)).toEqual([]);
+  fireEvent.pointerUp(document.body);
+  expect(actions(fetchMock)).toEqual([{ action: "seek", params: { position_seconds: 42 } }]);
+  expect(slider).toHaveValue("42");
+  pushState({ ...maState, track: { ...maState.track, position_seconds: 43 } });
+  await act(async () => { finishSeek(); });
+  expect(slider).toHaveValue("43");
+});
+
+test("canceling a seek drag restores the live position without sending an action", async () => {
+  const fetchMock = stubApi(["seek"]);
+  render(<App />);
+  await connect();
+  await screen.findByText("Song");
+  const slider = screen.getByLabelText("Seek");
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: "30" } });
+  fireEvent.pointerCancel(slider);
+  expect(slider).toHaveValue("5");
+  expect(actions(fetchMock)).toEqual([]);
 });
 
 test("offline disables controls and shows a banner; reconnect refetches state", async () => {

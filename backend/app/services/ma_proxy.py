@@ -312,6 +312,7 @@ class MusicAssistantProxy:
                 and isinstance(data, int | float):
             self.queue_state["elapsed_time"] = data
             self.position_at = time.time()
+            await self._publish()
 
     async def _on_status(self, status: str) -> None:
         self._report_health()

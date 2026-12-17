@@ -1,21 +1,22 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { CSSProperties } from "react";
 import { can } from "../services/playerApi";
 import type { MaState, Privilege } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
+import { useRangeDrag } from "./useRangeDrag";
 
 interface Props {
   privileges: Privilege[];
   player: MaState["player"];
   disabled: boolean;
-  onAction: (action: string, params?: Record<string, unknown>) => void;
+  onAction: (action: string, params?: Record<string, unknown>) => Promise<void>;
 }
 
 const DEBOUNCE_MS = 400;
 
 export function PlaybackControls({ privileges, player, disabled, onAction }: Props) {
   const lastSkip = useRef(0);
-  const [dragVolume, setDragVolume] = useState<number | null>(null);
+  const volumeControl = useRangeDrag(volume => onAction("set_volume", { volume }));
   const skip = (action: "previous" | "next") => {
     const now = Date.now();
     if (now - lastSkip.current < DEBOUNCE_MS) return;
@@ -26,7 +27,7 @@ export function PlaybackControls({ privileges, player, disabled, onAction }: Pro
   const playback = can(privileges, "playback_control");
   const canAdjustVolume = can(privileges, "volume");
   const playing = player?.state === "playing";
-  const volume = dragVolume ?? player?.volume;
+  const volume = (disabled ? null : volumeControl.preview) ?? player?.volume;
   const sliderVolume = Math.min(70, Math.max(1, volume ?? 1));
   const hasTransport = navigation || playback;
   if (!hasTransport && !canAdjustVolume) return null;
@@ -47,9 +48,7 @@ export function PlaybackControls({ privileges, player, disabled, onAction }: Pro
         <input aria-label="Player volume" aria-valuetext={volume == null ? "Volume unavailable" : `${volume}%`}
           type="range" min="1" max="70" step="1" disabled={disabled || volume == null}
           style={{ "--percent": `${100 * (sliderVolume - 1) / 69}%` } as CSSProperties}
-          value={sliderVolume}
-          onChange={event => { const volume = Number(event.target.value); setDragVolume(volume); onAction("set_volume", { volume }); }}
-          onPointerUp={() => setDragVolume(null)} onBlur={() => setDragVolume(null)} />
+          value={sliderVolume} {...volumeControl.events} />
         <span>{volume == null ? "-" : `${volume}%`}</span>
       </label>}
       {playback && player?.state !== "idle" &&

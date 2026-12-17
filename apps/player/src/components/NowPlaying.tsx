@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { MaState } from "../services/playerApi";
+import { useRangeDrag } from "./useRangeDrag";
 
 const MESSAGES: Record<string, string> = {
   unavailable: "Playback unavailable: reconnecting to Music Assistant...",
@@ -17,7 +18,7 @@ interface Props {
   state: MaState | null;
   canSeek: boolean;
   disabled: boolean;
-  onSeek: (position: number) => void;
+  onSeek: (position: number) => Promise<void>;
 }
 
 export function NowPlaying({ state, canSeek, disabled, onSeek }: Props) {
@@ -25,6 +26,8 @@ export function NowPlaying({ state, canSeek, disabled, onSeek }: Props) {
   const track = state?.track;
   const duration = track?.duration;
   const title = track?.title || "Unknown title";
+  const seek = useRangeDrag(onSeek, true);
+  const position = (canSeek && !disabled ? seek.preview : null) ?? track?.position_seconds ?? 0;
   return <>
     <section aria-label="Now playing" className="now-playing">
       {status !== "connected" && <p role="status">{MESSAGES[status]}</p>}
@@ -38,11 +41,11 @@ export function NowPlaying({ state, canSeek, disabled, onSeek }: Props) {
     {track && duration != null && duration > 0 && <section aria-label="Track progress" className="progress">
       {canSeek
         ? <input type="range" aria-label="Seek" min={0} max={duration} step={1} disabled={disabled}
-          style={{ "--percent": `${100 * Math.min(1, Math.max(0, track.position_seconds / duration))}%` } as CSSProperties}
-          value={Math.min(track.position_seconds, duration)} onChange={event => onSeek(Number(event.target.value))} />
-        : <progress aria-label="Playback position" max={duration} value={track.position_seconds} />}
+          style={{ "--percent": `${100 * Math.min(1, Math.max(0, position / duration))}%` } as CSSProperties}
+          value={Math.min(position, duration)} {...seek.events} />
+        : <progress aria-label="Playback position" max={duration} value={position} />}
       <div className="times">
-        <span>{format(track.position_seconds)}</span>
+        <span>{format(position)}</span>
         <span>{format(duration)}</span>
       </div>
     </section>}

@@ -57,8 +57,8 @@ export function PlayerPage() {
     {!socketUp && session === "ok" && <p role="status" className="banner">You're offline. Reconnecting...</p>}
     {error && <p role="alert" className="banner">{error}</p>}
     <NowPlaying state={ma} canSeek={can(privileges, "seek")} disabled={disabled}
-      onSeek={position => onAction("seek", { position_seconds: position })} />
-    <PlaybackControls privileges={privileges} player={ma?.player ?? null} disabled={disabled} onAction={onAction} />
+      onSeek={position => action("seek", { position_seconds: position })} />
+    <PlaybackControls privileges={privileges} player={ma?.player ?? null} disabled={disabled} onAction={action} />
     {can(privileges, "search") && <SearchAdd canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
     {can(privileges, "queue_visibility")
       ? <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />
