@@ -26,8 +26,8 @@ export function PlaybackControls({ privileges, player, disabled, onAction }: Pro
   const playback = can(privileges, "playback_control");
   const canAdjustVolume = can(privileges, "volume");
   const playing = player?.state === "playing";
-  const volume = dragVolume ?? player?.volume ?? 1;
-  const sliderVolume = Math.min(70, Math.max(1, volume));
+  const volume = dragVolume ?? player?.volume;
+  const sliderVolume = Math.min(70, Math.max(1, volume ?? 1));
   const hasTransport = navigation || playback;
   if (!hasTransport && !canAdjustVolume) return null;
 
@@ -44,12 +44,13 @@ export function PlaybackControls({ privileges, player, disabled, onAction }: Pro
           onClick={() => onAction("mute", { muted: !player?.muted })}><PlayerIcon name="volume" muted={player?.muted} /></button>
         : <PlayerIcon name="volume" muted={player?.muted} />}
       {canAdjustVolume && <label className="volume-slider">
-        <input aria-label="Player volume" type="range" min="1" max="70" step="1" disabled={disabled}
+        <input aria-label="Player volume" aria-valuetext={volume == null ? "Volume unavailable" : `${volume}%`}
+          type="range" min="1" max="70" step="1" disabled={disabled || volume == null}
           style={{ "--percent": `${100 * (sliderVolume - 1) / 69}%` } as CSSProperties}
           value={sliderVolume}
           onChange={event => { const volume = Number(event.target.value); setDragVolume(volume); onAction("set_volume", { volume }); }}
           onPointerUp={() => setDragVolume(null)} onBlur={() => setDragVolume(null)} />
-        <span>{volume}%</span>
+        <span>{volume == null ? "-" : `${volume}%`}</span>
       </label>}
       {playback && player?.state !== "idle" &&
         <button className="stop" aria-label="Stop" disabled={disabled} onClick={() => onAction("stop")}><PlayerIcon name="stop" /></button>}

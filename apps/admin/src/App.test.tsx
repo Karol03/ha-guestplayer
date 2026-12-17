@@ -33,8 +33,8 @@ test("renders invitation status and usage", () => {
       invitations={[{
         id: "invitation-1",
         status: "inactive",
-        start_at: "2026-12-16T20:00:00Z",
-        end_at: "2026-12-17T20:00:00Z",
+        start_at: new Date(Date.now() - 86400000).toISOString(),
+        end_at: new Date(Date.now() + 86400000).toISOString(),
         usage_count: 2,
         usage_limit: 2,
         privileges: ["volume"],
@@ -46,6 +46,25 @@ test("renders invitation status and usage", () => {
   );
   expect(screen.getByText("inactive")).toBeInTheDocument();
   expect(screen.getByText("2 / 2")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+test("offers deletion for an invitation that has not started", () => {
+  const now = Date.now();
+  const invitation = {
+    id: "scheduled",
+    status: "inactive" as const,
+    start_at: new Date(now + 86400000).toISOString(),
+    end_at: new Date(now + 2 * 86400000).toISOString(),
+    usage_count: 0,
+    usage_limit: 1,
+    privileges: [],
+    created_at: new Date(now).toISOString(),
+  };
+  const onDeactivate = vi.fn();
+  render(<InvitationList invitations={[invitation]} onDeactivate={onDeactivate} busyId={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(onDeactivate).toHaveBeenCalledWith(invitation);
 });
 
 test("generates and displays the invitation token", async () => {

@@ -87,6 +87,25 @@ test("privileges gate controls, volume, search and queue", async () => {
   await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "mute", params: { muted: true } }));
 });
 
+test("shows the initial volume only after player state arrives", async () => {
+  const fetchMock = stubApi(["volume"]);
+  const base = fetchMock.getMockImplementation()!;
+  const state = { ...maState, player: { ...maState.player, volume: 0 } };
+  let resolveState!: (response: Response) => void;
+  const pendingState = new Promise<Response>(resolve => { resolveState = resolve; });
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/state") ? pendingState : base(url, init));
+
+  render(<App />);
+  const slider = await screen.findByLabelText("Player volume");
+  expect(slider).toBeDisabled();
+  expect(slider).toHaveAttribute("aria-valuetext", "Volume unavailable");
+  expect(screen.queryByText(/^\d+%$/)).not.toBeInTheDocument();
+
+  await act(async () => { resolveState(new Response(JSON.stringify(state))); });
+  expect(screen.getByText("0%")).toBeVisible();
+  expect(slider).toHaveAttribute("aria-valuetext", "0%");
+});
+
 test("track navigation does not grant seeking or muting, and volume uses whole steps", async () => {
   const fetchMock = stubApi(["track_navigation", "volume"]);
   render(<App />);
