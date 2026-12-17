@@ -1,7 +1,13 @@
+import asyncio
+from contextlib import ExitStack, suppress
+from types import SimpleNamespace
+
 import pytest
+from app import guest_app
 from app.guest_app import app
+from app.services import rate_limit
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 
 def test_websocket_requires_access_token_and_subscription(player_headers) -> None:
@@ -34,3 +40,146 @@ def test_websocket_rejects_cross_site_origin(player_headers) -> None:
         ) as socket:
             socket.send_json({"type": "subscribe"})
             assert socket.receive_json()["type"] == "state"
+
+
+@pytest.mark.parametrize(
+    ("global_limit", "ip_limit", "second_ip"),
+    [(2, 1, "192.0.2.1"), (1, 2, "192.0.2.2")],
+    ids=["per-ip", "global"],
+)
+def test_pending_authentication_consumes_connection_slots(
+    monkeypatch, global_limit, ip_limit, second_ip
+) -> None:
+    monkeypatch.setattr(guest_app, "MAX_WS_CONNECTIONS", global_limit)
+    monkeypatch.setattr(guest_app, "MAX_WS_CONNECTIONS_PER_IP", ip_limit)
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        calls = 0
+
+        async def refresh(_session) -> bool:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                await asyncio.Future()
+            return False
+
+        async def connect(ip) -> int:
+            closed = []
+
+            async def send(message) -> None:
+                closed.append(message["code"])
+
+            async def receive():
+                return {"type": "websocket.connect"}
+
+            socket = WebSocket(
+                {"type": "websocket", "client": (ip, 1234), "headers": []}, receive, send
+            )
+            await guest_app.playback_socket(socket)
+            return closed[0]
+
+        monkeypatch.setattr(guest_app.SocketSession, "refresh", refresh)
+        pending = asyncio.create_task(connect("192.0.2.1"))
+        try:
+            await started.wait()
+            assert await connect(second_ip) == 1013
+            assert calls == 1
+        finally:
+            pending.cancel()
+            with suppress(asyncio.CancelledError):
+                await pending
+
+        assert await connect(second_ip) == 4401
+        assert await connect(second_ip) == 4401
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=2))
+
+
+def test_device_connection_slot_is_reusable_after_disconnect(player_headers) -> None:
+    with TestClient(app) as client, ExitStack() as stack:
+        for _ in range(2):
+            stack.enter_context(client.websocket_connect("/api/v1/playback/ws", headers=player_headers))
+        with client.websocket_connect("/api/v1/playback/ws", headers=player_headers):
+            with pytest.raises(WebSocketDisconnect) as closed, client.websocket_connect(
+                "/api/v1/playback/ws", headers=player_headers
+            ):
+                pass
+            assert closed.value.code == 1013
+        with client.websocket_connect("/api/v1/playback/ws", headers=player_headers) as socket:
+            socket.send_json({"type": "subscribe"})
+            assert socket.receive_json()["type"] == "state"
+
+
+def test_subscription_timeout_does_not_start_fanout(player_headers, monkeypatch) -> None:
+    monkeypatch.setattr(guest_app, "WS_SUBSCRIBE_TIMEOUT_SECONDS", 0.05)
+
+    def unexpected_fanout(*args):
+        pytest.fail("fan-out started before subscription")
+
+    monkeypatch.setattr(guest_app.hub, "register", unexpected_fanout)
+    monkeypatch.setattr(guest_app.ma_proxy, "subscribe", unexpected_fanout)
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/playback/ws", headers=player_headers
+    ) as socket:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 1008
+        assert closed.value.reason == "subscription timeout"
+
+
+@pytest.mark.parametrize("overflow", ["subscribe", "malformed"])
+def test_message_over_limit_skips_parsing_authorization_and_snapshot(
+    player_headers, monkeypatch, overflow
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(rate_limit, "time", SimpleNamespace(monotonic=lambda: now))
+    send_loop = guest_app.hub.send_loop
+    identify = guest_app.identify
+    snapshot_for = guest_app.ma_proxy.snapshot_for
+    loads = guest_app.json.loads
+    checks = snapshots = 0
+
+    async def send_without_background_auth(client, queue, _is_authorized):
+        await send_loop(client, queue)
+
+    def check_token(token):
+        nonlocal checks
+        checks += 1
+        return identify(token)
+
+    def snapshot(subscriber):
+        nonlocal snapshots
+        snapshots += 1
+        return snapshot_for(subscriber)
+
+    def parse(raw):
+        assert raw != "unparsed"
+        return loads(raw)
+
+    monkeypatch.setattr(guest_app.hub, "send_loop", send_without_background_auth)
+    monkeypatch.setattr(guest_app, "identify", check_token)
+    monkeypatch.setattr(guest_app.ma_proxy, "snapshot_for", snapshot)
+    monkeypatch.setattr(guest_app, "json", SimpleNamespace(loads=parse))
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/playback/ws", headers=player_headers
+    ) as socket:
+        socket.send_json({"type": "subscribe"})
+        assert socket.receive_json()["type"] == "state"
+        if overflow == "malformed":
+            now = 1.0
+        repeats = 10 if now else 9
+        for _ in range(repeats):
+            socket.send_json({"type": "subscribe"})
+            assert socket.receive_json()["type"] == "state"
+        if overflow == "subscribe":
+            socket.send_json({"type": "subscribe"})
+        else:
+            socket.send_text("unparsed")
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 1008
+        assert closed.value.reason == "too many messages"
+        assert checks == 2 + repeats  # handshake, first subscription, repeated subscriptions
+        assert snapshots == 1 + repeats

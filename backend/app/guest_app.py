@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 import os
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -24,6 +25,7 @@ from app.api.v1.player import router as player_router
 from app.auth.session import COOKIE_NAME, identify, require_player
 from app.core import create_app, save_ma_status, wait_for_schema
 from app.services.ma_proxy import PLAYER_ACTIONS, InvalidParams, RateLimited, ma_proxy
+from app.services.rate_limit import SlidingWindowLimiter
 
 
 class Hub:
@@ -116,6 +118,46 @@ def health() -> dict[str, str]:
 # uvicorn rejects bigger frames before they are buffered (--ws-max-size in start.sh);
 # this check also covers servers started without that option.
 MAX_WS_MESSAGE_BYTES = 8192
+MAX_WS_CONNECTIONS = 100
+MAX_WS_CONNECTIONS_PER_IP = 20
+MAX_WS_CONNECTIONS_PER_DEVICE = 3
+MAX_WS_MESSAGES_PER_SECOND = 10
+WS_SUBSCRIBE_TIMEOUT_SECONDS = 5
+
+
+class SocketAdmissions:
+    """Track pending and accepted sockets in the guest process's event loop."""
+
+    def __init__(self) -> None:
+        self._total = 0
+        self._by_ip: Counter[str | None] = Counter()
+        self._by_device: Counter[str] = Counter()
+
+    def reserve(self, ip: str | None) -> bool:
+        if self._total >= MAX_WS_CONNECTIONS or self._by_ip[ip] >= MAX_WS_CONNECTIONS_PER_IP:
+            return False
+        self._total += 1
+        self._by_ip[ip] += 1
+        return True
+
+    def reserve_device(self, device_id: str) -> bool:
+        if self._by_device[device_id] >= MAX_WS_CONNECTIONS_PER_DEVICE:
+            return False
+        self._by_device[device_id] += 1
+        return True
+
+    def release(self, ip: str | None, device_id: str | None) -> None:
+        self._total -= 1
+        self._by_ip[ip] -= 1
+        if not self._by_ip[ip]:
+            del self._by_ip[ip]
+        if device_id is not None:
+            self._by_device[device_id] -= 1
+            if not self._by_device[device_id]:
+                del self._by_device[device_id]
+
+
+socket_admissions = SocketAdmissions()
 
 
 class SocketSession:
@@ -157,19 +199,40 @@ async def playback_socket(websocket: WebSocket) -> None:
     if not is_same_site(websocket.headers.get("origin"), websocket.headers.get("host")):
         await websocket.close(code=4403)
         return
-    session = SocketSession(websocket)
-    if not await session.refresh():
-        await websocket.close(code=4401)
+    client = websocket.client
+    ip = client.host if client else None
+    if not socket_admissions.reserve(ip):
+        await websocket.close(code=1013)
         return
-    await websocket.accept()
-    queue = await hub.register(websocket)
-    sender_task = asyncio.create_task(hub.send_loop(websocket, queue, session.refresh))
-    subscriber = ma_proxy.subscribe(lambda payload: hub.push_latest(websocket, payload),
-                                    lambda: session.device)
+    device_id = None
+    try:
+        session = SocketSession(websocket)
+        if not await session.refresh() or session.device is None:
+            await websocket.close(code=4401)
+            return
+        authenticated_id = session.device["device_id"]
+        if not socket_admissions.reserve_device(authenticated_id):
+            await websocket.close(code=1013)
+            return
+        device_id = authenticated_id
+        await websocket.accept()
+        await _serve_playback_socket(websocket, session, device_id)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        socket_admissions.release(ip, device_id)
+
+
+async def _serve_playback_socket(websocket: WebSocket, session: SocketSession, device_id: str) -> None:
+    limiter = SlidingWindowLimiter(MAX_WS_MESSAGES_PER_SECOND, 1)
 
     async def receive() -> dict[str, Any] | None:
-        raw = await websocket.receive_text()
-        if len(raw) > MAX_WS_MESSAGE_BYTES:
+        event = await websocket.receive()
+        if event["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(event["code"])
+        limiter.check(device_id)
+        raw = event.get("text")
+        if raw is None or len(raw.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
             return None
         try:
             message = json.loads(raw)
@@ -178,30 +241,47 @@ async def playback_socket(websocket: WebSocket) -> None:
         return message if isinstance(message, dict) else None
 
     try:
-        message = await receive()
+        try:
+            async with asyncio.timeout(WS_SUBSCRIBE_TIMEOUT_SECONDS):
+                message = await receive()
+        except TimeoutError:
+            await websocket.close(code=1008, reason="subscription timeout")
+            return
         if message is None or message.get("type") != "subscribe":
             await websocket.close(code=4000)
             return
-        ma_proxy.snapshot_for(subscriber)
-        while True:
-            message = await receive()
-            if not await session.refresh():
-                await websocket.close(code=4401)
-                return
-            if message is None:
-                await websocket.close(code=4000)
-                return
-            if message.get("type") == "subscribe":
+        if not await session.refresh():
+            await websocket.close(code=4401)
+            return
+
+        queue = await hub.register(websocket)
+        try:
+            subscriber = ma_proxy.subscribe(lambda payload: hub.push_latest(websocket, payload),
+                                            lambda: session.device)
+            sender_task = asyncio.create_task(hub.send_loop(websocket, queue, session.refresh))
+            try:
                 ma_proxy.snapshot_for(subscriber)
-            elif message.get("type") == "action":
-                await _handle_ws_action(websocket, session, message)
-    except WebSocketDisconnect:
-        pass
-    finally:
-        # Every exit, including the server closing the socket itself, must leave the hub.
-        hub.unregister(websocket)
-        ma_proxy.unsubscribe(subscriber)
-        sender_task.cancel()
+                while True:
+                    message = await receive()
+                    if not await session.refresh():
+                        await websocket.close(code=4401)
+                        return
+                    if message is None:
+                        await websocket.close(code=4000)
+                        return
+                    if message.get("type") == "subscribe":
+                        ma_proxy.snapshot_for(subscriber)
+                    elif message.get("type") == "action":
+                        await _handle_ws_action(websocket, session, message)
+            finally:
+                ma_proxy.unsubscribe(subscriber)
+                sender_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sender_task
+        finally:
+            hub.unregister(websocket)
+    except RateLimited:
+        await websocket.close(code=1008, reason="too many messages")
 
 
 project_root = Path(__file__).resolve().parents[2]
