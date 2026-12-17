@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 def test_health_and_events_are_ingress_protected() -> None:
     with connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
+        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
     with TestClient(app) as client:
         headers = {
             "X-HA-Verified-User": "admin",

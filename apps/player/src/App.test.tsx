@@ -37,10 +37,10 @@ const actions = (fetchMock: ReturnType<typeof stubApi>) => fetchMock.mock.calls
   .filter(([url]) => String(url).includes("/player/actions")).map(([, init]) => JSON.parse(String(init?.body)));
 
 const mixedResults = {
-  tracks: [{ uri: "library://track/2", title: "Shared Name", artist: "Song Credit" }],
-  artists: [{ uri: "library://artist/2", title: "Shared Name", artist: null }],
-  albums: [{ uri: "library://album/3", title: "Standalone Album", artist: null }],
-  playlists: [{ uri: "library://playlist/4", title: "Guest Mix", artist: null }],
+  tracks: [{ result_id: "track-result", can_queue: true, title: "Shared Name", artist: "Song Credit" }],
+  artists: [{ result_id: "artist-result", can_queue: false, title: "Shared Name", artist: null }],
+  albums: [{ result_id: "album-result", can_queue: true, title: "Standalone Album", artist: null }],
+  playlists: [{ result_id: "playlist-result", can_queue: true, title: "Guest Mix", artist: null }],
 };
 const emptyResults = { tracks: [], albums: [], playlists: [], artists: [] };
 
@@ -107,7 +107,7 @@ test("keeps Polish query and metadata intact and localizes the empty search stat
   fetchMock.mockImplementation(async (url, init) => {
     if (!url.includes("/search")) return base(url, init);
     const tracks = new URL(url, "http://localhost").searchParams.get("q") === term
-      ? [{ uri: "library://track/1", title: "Zażółć gęślą jaźń", artist: "Łąki Łan" }] : [];
+      ? [{ result_id: "polish-result", can_queue: true, title: "Zażółć gęślą jaźń", artist: "Łąki Łan" }] : [];
     return Response.json({ tracks, albums: [], playlists: [], artists: [] });
   });
   render(<App initialLocale="pl" />);
@@ -320,7 +320,7 @@ test("search waits two seconds after the last edit and ignores a cleared query",
   fireEvent.change(input, { target: { value: "" } });
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   await act(async () => {
-    resolveSearch(Response.json({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [], artists: [] }));
+    resolveSearch(Response.json({ ...emptyResults, tracks: [{ result_id: "found", can_queue: true, title: "Found", artist: null }] }));
     await vi.advanceTimersByTimeAsync(2000);
   });
   expect(searches()).toHaveLength(1);
@@ -354,7 +354,7 @@ test("keyboard search submits immediately and shows loading until results arrive
   expect(searches()).toHaveLength(1);
 
   await act(async () => {
-    resolveSearch(Response.json({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [], artists: [] }));
+    resolveSearch(Response.json({ ...emptyResults, tracks: [{ result_id: "found", can_queue: true, title: "Found", artist: null }] }));
   });
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Search results" })).toHaveTextContent("Found");
@@ -445,7 +445,7 @@ test("retains Playlists and ignores an older search completed after a replacemen
   fetchMock.mockImplementation(async (url, init) => {
     if (url.endsWith("q=old")) return old;
     if (url.endsWith("q=new")) return Response.json({
-      ...emptyResults, playlists: [{ uri: "library://playlist/new", title: "New Mix", artist: null }],
+      ...emptyResults, playlists: [{ result_id: "new-mix", can_queue: true, title: "New Mix", artist: null }],
     });
     return url.includes("/player/search") ? Response.json(mixedResults) : base(url, init);
   });
@@ -472,7 +472,11 @@ test("retains Playlists and ignores an older search completed after a replacemen
 test.each([true, false])("search results respect queue_add=%s", async canAdd => {
   const fetchMock = stubApi(canAdd ? ["search", "queue_add"] : ["search"]);
   const base = fetchMock.getMockImplementation()!;
-  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? Response.json(mixedResults) : base(url, init));
+  const searchResults = {
+    ...mixedResults,
+    tracks: [...mixedResults.tracks, { result_id: "blocked", can_queue: false, title: "Unavailable", artist: null }],
+  };
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? Response.json(searchResults) : base(url, init));
   render(<App initialLocale="en" />);
   await connect();
   const input = await screen.findByRole("searchbox", { name: /Find music/ });
@@ -480,7 +484,8 @@ test.each([true, false])("search results respect queue_add=%s", async canAdd => 
   fireEvent.submit(screen.getByRole("search"));
   const songs = within(await screen.findByRole("tabpanel", { name: "Songs" }));
   expect(songs.getByText("Shared Name")).toBeVisible();
-  expect(songs.queryByRole("button", { name: "Add" }) !== null).toBe(canAdd);
+  expect(songs.getByText("Unavailable")).toBeVisible();
+  expect(songs.queryAllByRole("button", { name: "Add" })).toHaveLength(canAdd ? 1 : 0);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   if (canAdd) {
     fireEvent.click(songs.getByRole("button", { name: "Add" }));
@@ -500,8 +505,8 @@ test.each([true, false])("search results respect queue_add=%s", async canAdd => 
     act(() => sockets.at(-1)!.onclose?.({ code: 1006 }));
     expect(playlists.getByRole("button", { name: "Add" })).toBeDisabled();
   }
-  expect(actions(fetchMock)).toEqual(canAdd ? [mixedResults.tracks[0], mixedResults.playlists[0]].map(({ uri }) => ({
-    action: "add_to_queue", params: { uri, mode: "end" },
+  expect(actions(fetchMock)).toEqual(canAdd ? [mixedResults.tracks[0], mixedResults.playlists[0]].map(({ result_id }) => ({
+    action: "add_to_queue", params: { result_id, mode: "end" },
   })) : []);
 });
 

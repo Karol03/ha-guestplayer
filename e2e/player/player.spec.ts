@@ -94,7 +94,11 @@ test("categorizes real search results and adds a playlist without another search
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
   const search = page.getByRole("searchbox");
   await search.fill("mixed search");
-  await search.press("Enter");
+  const [searchResponse] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === "/api/v1/player/search"),
+    search.press("Enter"),
+  ]);
+  const [playlist] = (await searchResponse.json()).playlists;
 
   await expect(page.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
   await expect(page.getByRole("tabpanel", { name: "Songs" }).getByText("Shared Name")).toBeVisible();
@@ -113,7 +117,7 @@ test("categorizes real search results and adds a playlist without another search
     playlists.getByRole("button", { name: "Add" }).click(),
   ]);
   expect(response.request().postDataJSON()).toEqual({
-    action: "add_to_queue", params: { uri: "library://playlist/4", mode: "end" },
+    action: "add_to_queue", params: { result_id: playlist.result_id, mode: "end" },
   });
   expect(await response.json()).toMatchObject({ applied: true });
   expect(searches).toHaveLength(1);

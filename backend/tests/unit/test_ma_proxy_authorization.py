@@ -21,7 +21,7 @@ from app.services.music_assistant import (
 
 VALID_PARAMS = {
     "seek": {"position_seconds": 3}, "set_volume": {"volume": 40}, "mute": {"muted": True},
-    "add_to_queue": {"uri": "library://track/1", "mode": "end"}, "remove_item": {"queue_item_id": "a"},
+    "add_to_queue": {"result_id": "a" * 32, "mode": "end"}, "remove_item": {"queue_item_id": "a"},
     "move_item": {"queue_item_id": "a", "new_position": 1},
 }
 
@@ -73,7 +73,7 @@ def test_action_needs_exactly_its_privilege(action, required) -> None:
         assert stub.calls == []
     proxy, stub = make_proxy()
     if action == "add_to_queue":
-        proxy.offer("d", [params["uri"]])
+        proxy._remember_offers("d", {params["result_id"]: "library://track/1"})
     assert asyncio.run(proxy.perform(device(required), action, params)).applied is True
     mutations = [command for command, _ in stub.calls
                  if command not in (MA_COMMANDS["queue"], MA_COMMANDS["queue_items"])]
@@ -95,12 +95,10 @@ def test_unavailable_for_authorized_and_silent_when_unconfigured() -> None:
     ("set_volume", {"volume": 10**400}),
     ("set_volume", {"volume": 35.5}), ("set_volume", {"volume": True}),
     ("set_volume", {"volume": "loud"}), ("seek", {"position_seconds": -1}),
-    ("add_to_queue", {"uri": "", "mode": "end"}), ("add_to_queue", {"uri": "x", "mode": "later"}),
-    ("add_to_queue", {"uri": "http://evil.example/stream.mp3", "mode": "end"}),
-    ("add_to_queue", {"uri": "file:///etc/passwd", "mode": "end"}),
-    ("add_to_queue", {"uri": "https://track/1", "mode": "end"}),
-    ("add_to_queue", {"uri": "builtin://track/http://192.168.1.1/admin", "mode": "end"}),
-    ("add_to_queue", {"uri": "url://track/http://192.168.1.1/admin", "mode": "end"}),
+    ("add_to_queue", {"result_id": "", "mode": "end"}),
+    ("add_to_queue", {"result_id": "a" * 32, "mode": "later"}),
+    ("add_to_queue", {"uri": "library://track/1", "mode": "end"}),
+    ("add_to_queue", {"result_id": "library://track/1", "mode": "end"}),
     ("move_item", {"queue_item_id": "a"}), ("nope", {}),
 ])
 def test_malformed_params_are_rejected(action, params) -> None:
@@ -146,18 +144,35 @@ def test_configured_player_id_selects_that_player() -> None:
     assert proxy.player["player_id"] == "p2"
 
 
-def test_add_to_queue_accepts_only_uris_search_offered_to_the_same_device() -> None:
+def test_add_to_queue_rejects_unknown_foreign_and_expired_offers(monkeypatch) -> None:
     proxy, stub = make_proxy()
-    params = {"uri": "library://track/1", "mode": "end"}
-    with pytest.raises(InvalidParams):
-        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
-    proxy.offer("other-device", ["library://track/1"])
-    with pytest.raises(InvalidParams):
-        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
-    proxy.offer("d", ["library://track/1", "builtin://track/http://evil/x"])
+    monkeypatch.setattr("app.services.ma_proxy.OFFERED_TTL_SECONDS", 60)
+    now = 100.0
+    monkeypatch.setattr("app.services.ma_proxy.time.monotonic", lambda: now)
+    params = VALID_PARAMS["add_to_queue"]
+    offer = {params["result_id"]: "library://track/1"}
+    for owner in (None, "other-device"):
+        if owner is not None:
+            proxy._remember_offers(owner, offer)
+        with pytest.raises(InvalidParams):
+            asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
+    proxy._remember_offers("d", offer)
     assert asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params)).applied is True
-    assert not proxy.was_offered("d", "builtin://track/http://evil/x")
+    now += 60
+    with pytest.raises(InvalidParams):
+        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
     assert [command for command, _ in stub.calls].count(MA_COMMANDS["play_media"]) == 1
+
+
+def test_newer_offers_evict_oldest_at_the_device_limit(monkeypatch) -> None:
+    proxy, _ = make_proxy()
+    monkeypatch.setattr("app.services.ma_proxy.OFFERED_PER_DEVICE", 1)
+    old, new = "a" * 32, "b" * 32
+    proxy._remember_offers("d", {old: "library://track/1"})
+    proxy._remember_offers("d", {new: "library://track/2"})
+    with pytest.raises(InvalidParams):
+        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", {"result_id": old}))
+    assert asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", {"result_id": new})).applied
 
 
 def test_concurrent_queue_adds_cannot_take_the_same_slot() -> None:
@@ -177,7 +192,7 @@ def test_concurrent_queue_adds_cannot_take_the_same_slot() -> None:
         params = VALID_PARAMS["add_to_queue"]
         first, second = device("queue_add"), {**device("queue_add"), "device_id": "d2"}
         for guest in (first, second):
-            proxy.offer(guest["device_id"], [params["uri"]])
+            proxy._remember_offers(guest["device_id"], {params["result_id"]: "library://track/1"})
         one = asyncio.create_task(proxy.perform(first, "add_to_queue", params))
         await asyncio.wait_for(entered.wait(), 1)
         two = asyncio.create_task(proxy.perform(second, "add_to_queue", params))
@@ -207,7 +222,7 @@ def test_indeterminate_add_keeps_reserved_capacity_after_reconnect() -> None:
         stub.request = request
         params = VALID_PARAMS["add_to_queue"]
         guest = device("queue_add")
-        proxy.offer(guest["device_id"], [params["uri"]])
+        proxy._remember_offers(guest["device_id"], {params["result_id"]: "library://track/1"})
         assert (await proxy.perform(guest, "add_to_queue", params)).status == "error"
         await proxy._on_status(STATUS_UNAVAILABLE)
         proxy.player = {"player_id": "p1"}  # restored by the next MA resync
@@ -236,7 +251,7 @@ def test_acknowledged_add_is_attributed_after_reconnect(monkeypatch) -> None:
         params = VALID_PARAMS["add_to_queue"]
         guest, other = device("queue_add"), {**device("queue_add"), "device_id": "d2"}
         for participant in (guest, other):
-            proxy.offer(participant["device_id"], [params["uri"]])
+            proxy._remember_offers(participant["device_id"], {params["result_id"]: "library://track/1"})
         assert (await proxy.perform(guest, "add_to_queue", params)).applied
         assert read_failed
         await proxy._on_status(STATUS_UNAVAILABLE)

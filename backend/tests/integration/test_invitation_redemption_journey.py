@@ -17,7 +17,7 @@ def test_redeemed_device_is_listed_and_secrets_stay_out_of_logs(
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
     core.run_migrations()
     with core.connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ("admin",))
+        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
     invitation_id, token = make_invitation(["volume"])
     caplog.set_level(logging.DEBUG)
     with TestClient(guest_app.app, base_url="https://testserver") as client, TestClient(admin_app.app) as admin:

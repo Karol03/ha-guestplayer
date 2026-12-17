@@ -1,19 +1,51 @@
+import json
+
+import pytest
+from app import core
 from app.admin_app import app
-from app.core import connect
 from fastapi.testclient import TestClient
 
+HEADERS = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor",
+           "X-HA-Verified-Groups": "system-admin",
+           "X-GuestPlayer-CSRF": "1", "Sec-Fetch-Site": "same-origin",
+           "Origin": "https://ha.example:8123"}
+CONFIG_URL = "/api/v1/admin/config"
 
-def test_admin_configuration_round_trip() -> None:
-    with connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
+
+@pytest.fixture
+def admin_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    core.run_migrations()
     with TestClient(app) as client:
-        headers = {"X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor",
-                   "X-HA-Verified-Groups": "system-admin",
-                   "X-GuestPlayer-CSRF": "1", "Sec-Fetch-Site": "same-origin",
-                   "Origin": "https://ha.example:8123"}
-        saved = client.put("/api/v1/admin/config", headers=headers,
-                           json={"public_player_enabled": False, "allowed_admin_ids": ["admin"]})
-        assert saved.status_code == 200
-        config = client.get("/api/v1/admin/config", headers=headers).json()["configuration"]
-        assert config == {"public_player_enabled": False, "allowed_admin_ids": ["admin"]}
-        client.put("/api/v1/admin/config", headers=headers, json={"public_player_enabled": True})
+        yield client
+
+
+def test_admin_configuration_round_trip(admin_client) -> None:
+    saved = admin_client.put(CONFIG_URL, headers=HEADERS,
+                             json={"public_player_enabled": False, "allowed_admin_ids": [" admin "]})
+    assert saved.status_code == 200
+    with core.connect() as db:
+        raw = db.execute("SELECT allowed_admin_ids FROM configuration WHERE id=1").fetchone()[0]
+    assert json.loads(raw) == ["admin"]
+    config = admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"]
+    assert config == {"public_player_enabled": False, "allowed_admin_ids": ["admin"]}
+
+    for payload in ({"public_player_enabled": True}, {"allowed_admin_ids": None}):
+        assert admin_client.put(CONFIG_URL, headers=HEADERS, json=payload).status_code == 200
+        assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"]["allowed_admin_ids"] == ["admin"]
+
+    assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"allowed_admin_ids": []}).status_code == 200
+    with core.connect() as db:
+        assert json.loads(db.execute("SELECT allowed_admin_ids FROM configuration WHERE id=1").fetchone()[0]) == []
+
+
+@pytest.mark.parametrize("invalid", [" ", "admin,other", 17])
+def test_invalid_administrator_ids_do_not_change_configuration(admin_client, invalid) -> None:
+    assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"allowed_admin_ids": ["admin"]}).status_code == 200
+    response = admin_client.put(CONFIG_URL, headers=HEADERS, json={
+        "public_player_enabled": False, "allowed_admin_ids": ["admin", invalid],
+    })
+    assert response.status_code == 422
+    assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
+        "public_player_enabled": True, "allowed_admin_ids": ["admin"],
+    }

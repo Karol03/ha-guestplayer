@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import re
+import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -48,7 +49,7 @@ ACTIONS_PER_MINUTE = 60
 # After an action a device's next actions are ignored for this long. The player app waits 1 s,
 # so a little network jitter between two of its requests is never mistaken for a burst.
 ACTION_COOLDOWN_SECONDS = 0.75
-# add_to_queue accepts only URIs that search recently returned to the same device.
+# add_to_queue accepts only result IDs recently offered to the same device.
 OFFERED_TTL_SECONDS = 3600.0
 OFFERED_PER_DEVICE = 300
 
@@ -66,9 +67,11 @@ _MEDIA_URI = re.compile(
 _BLOCKED_PROVIDERS = {"http", "https", "file", "ftp", "rtsp", "rtmp", "data", "builtin", "url"}
 
 
-def is_library_uri(uri: str) -> bool:
-    match = _MEDIA_URI.match(uri)
-    return bool(match) and match.group("provider").split("--")[0] not in _BLOCKED_PROVIDERS
+def is_library_uri(uri: str, *, media_type: str | None = None) -> bool:
+    match = _MEDIA_URI.fullmatch(uri)
+    return (match is not None
+            and match["provider"].split("--")[0] not in _BLOCKED_PROVIDERS
+            and (media_type is None or match["media_type"] == media_type))
 
 
 @dataclass(frozen=True)
@@ -149,25 +152,15 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
         mode = params.get("mode", "end")
         if mode not in ("next", "end"):
             raise InvalidParams("mode must be next or end")
-        uri = text("uri")
-        if not is_library_uri(uri):
-            raise InvalidParams("uri must reference a Music Assistant media item")
-        return {"uri": uri, "mode": mode}
+        result_id = text("result_id", 32)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32}", result_id):
+            raise InvalidParams("invalid search result identifier")
+        return {"result_id": result_id, "mode": mode}
     if action == "remove_item":
         return {"queue_item_id": text("queue_item_id")}
     if action == "move_item":
         return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0))}
     return {}
-
-
-def _image(item: dict[str, Any] | None) -> str | None:
-    image = (item or {}).get("image")
-    if isinstance(image, dict):
-        return image.get("path")
-    media = (item or {}).get("media_item")
-    if isinstance(media, dict) and media is not item:
-        return _image(media)
-    return None
 
 
 def _artist(item: dict[str, Any]) -> str | None:
@@ -216,8 +209,6 @@ def map_queue_item(item: dict[str, Any], position: int) -> dict[str, Any]:
         "artist": _artist(item),
         "album": _album(item),
         "duration": item.get("duration"),
-        "image_ref": _image(item),
-        "added_by": item.get("added_by"),
     }
 
 
@@ -225,11 +216,6 @@ def _queue_items_key(state: dict[str, Any]) -> tuple[int, Any]:
     index = state.get("current_index")
     offset = max(index + 1, 0) if type(index) is int else 0
     return offset, state.get("items_last_updated")
-
-
-def map_search_item(item: dict[str, Any]) -> dict[str, Any]:
-    return {"uri": item.get("uri"), "title": item.get("name"), "artist": _artist(item),
-            "image_ref": _image(item)}
 
 
 class Subscriber:
@@ -250,7 +236,7 @@ class MusicAssistantProxy:
         self.position_at: float = 0.0
         self.subscribers: list[Subscriber] = []
         # device id -> {uri: monotonic time search returned it}
-        self._offered: dict[str, OrderedDict[str, float]] = {}
+        self._offered: dict[str, OrderedDict[str, tuple[float, str]]] = {}
         self.search_limiter = SlidingWindowLimiter(SEARCHES_PER_MINUTE, 60.0)
         self.action_limiter = SlidingWindowLimiter(ACTIONS_PER_MINUTE, 60.0)
         # device id -> monotonic time of its last accepted action
@@ -447,7 +433,7 @@ class MusicAssistantProxy:
         return {
             "title": current.get("name") or (current.get("media_item") or {}).get("name"),
             "artist": _artist(current), "album": _album(current),
-            "duration": current.get("duration"), "image_ref": _image(current),
+            "duration": current.get("duration"),
             "position_seconds": self._elapsed(current.get("duration")),
             "position_at": time.time(),
         }
@@ -457,7 +443,6 @@ class MusicAssistantProxy:
             return None
         volume, muted = player_volume(self.player)
         return {
-            "player_id": self.player.get("player_id"),
             "name": self.player.get("display_name") or self.player.get("name"),
             "available": self.player.get("available", True),
             "state": self.player.get("playback_state") or self.player.get("state") or "idle",
@@ -520,40 +505,52 @@ class MusicAssistantProxy:
              "limit": SEARCH_LIMIT})
         if not isinstance(result, dict):
             raise MusicAssistantError("invalid music search result")
-        found = {}
+        found: dict[str, list] = {}
+        offers: dict[str, str] = {}
         for key in empty:
             items = result.get(key, [])
             if not isinstance(items, list):
                 raise MusicAssistantError("invalid music search result bucket")
-            found[key] = [map_search_item(item) for item in items if isinstance(item, dict)]
-        self.offer(device["device_id"], [
-            item["uri"] for key in ("tracks", "albums", "playlists") for item in found[key]
-        ])
+            found[key] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                result_id = secrets.token_urlsafe(24)
+                uri = item.get("uri")
+                can_queue = (key != "artists" and isinstance(uri, str) and len(uri) <= 512
+                             and is_library_uri(uri, media_type=key[:-1]))
+                if can_queue:
+                    offers[result_id] = uri
+                found[key].append({
+                    "result_id": result_id, "can_queue": can_queue,
+                    "title": item.get("name"), "artist": _artist(item),
+                })
+        self._remember_offers(device["device_id"], offers)
         return found
 
-    # URIs a device may queue
-    def offer(self, device_id: str, uris: list[Any]) -> None:
-        offered = self._offered.setdefault(device_id, OrderedDict())
+    def _remember_offers(self, device_id: str, offers: dict[str, str]) -> None:
         stamp = time.monotonic()
-        for uri in uris:
-            if isinstance(uri, str) and is_library_uri(uri):
-                offered.pop(uri, None)
-                offered[uri] = stamp
-        while len(offered) > OFFERED_PER_DEVICE:
-            offered.popitem(last=False)
         self._prune_offered(stamp)
+        if offers:
+            offered = self._offered.setdefault(device_id, OrderedDict())
+            offered.update((result_id, (stamp, uri)) for result_id, uri in offers.items())
+            while len(offered) > OFFERED_PER_DEVICE:
+                offered.popitem(last=False)
 
     def _prune_offered(self, stamp: float) -> None:
         for device_id in list(self._offered):
             offered = self._offered[device_id]
-            while offered and stamp - next(iter(offered.values())) > OFFERED_TTL_SECONDS:
+            while offered and stamp - next(iter(offered.values()))[0] >= OFFERED_TTL_SECONDS:
                 offered.popitem(last=False)
             if not offered:
                 del self._offered[device_id]
 
-    def was_offered(self, device_id: str, uri: str) -> bool:
+    def _offered_uri(self, device_id: str, result_id: str) -> str:
         self._prune_offered(time.monotonic())
-        return uri in self._offered.get(device_id, {})
+        offer = self._offered.get(device_id, {}).get(result_id)
+        if offer is None or not is_library_uri(offer[1]):
+            raise InvalidParams("search result is no longer available; search again")
+        return offer[1]
 
     async def _resolve_queue_media(self, uri: str) -> list[str] | ActionResult:
         match = _MEDIA_URI.fullmatch(uri)
@@ -615,9 +612,9 @@ class MusicAssistantProxy:
             raise MusicAssistantError("missing or duplicate queue item IDs")
         return ids, False
 
-    async def _add_to_queue(self, device_id: str, params: dict[str, Any]) -> ActionResult:
+    async def _add_to_queue(self, device_id: str, uri: str, mode: str) -> ActionResult:
         queue_id = self.player["player_id"]
-        media = await self._resolve_queue_media(params["uri"])
+        media = await self._resolve_queue_media(uri)
         if isinstance(media, ActionResult):
             return media
         admission = self._queue_admissions.setdefault(queue_id, QueueAdmission())
@@ -641,8 +638,8 @@ class MusicAssistantProxy:
             try:
                 await self.client.request(MA_COMMANDS["play_media"], {
                     "queue_id": queue_id,
-                    "media": media[0] if media == [params["uri"]] else media,
-                    "option": "next" if params["mode"] == "next" else "add",
+                    "media": media[0] if media == [uri] else media,
+                    "option": "next" if mode == "next" else "add",
                 })
             except MusicAssistantCommandRejected:
                 self._settle_add(admission, device_id, reserved, pending)
@@ -675,13 +672,12 @@ class MusicAssistantProxy:
         if not self._start_action(device["device_id"]):
             return COOLING_DOWN
         self.action_limiter.check(device["device_id"])  # raises RateLimited
-        if action == "add_to_queue" and not self.was_offered(device["device_id"], params["uri"]):
-            raise InvalidParams("uri must come from a search result")
+        uri = self._offered_uri(device["device_id"], params["result_id"]) if action == "add_to_queue" else None
         if self.status != STATUS_CONNECTED or self.player is None:
             return ActionResult(False, "unavailable", "playback is unavailable")
         try:
-            if action == "add_to_queue":
-                result = await self._add_to_queue(device["device_id"], params)
+            if uri is not None:
+                result = await self._add_to_queue(device["device_id"], uri, params["mode"])
                 logger.info("action %s: %s", action, result.status)
                 return result
             command, args = self._build(action, params)

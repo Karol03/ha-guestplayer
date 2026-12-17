@@ -7,6 +7,7 @@ guest application stores) and has no guest player routes.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -19,11 +20,16 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from starlette.responses import JSONResponse
 
 from app.api.v1.admin_invitations import router as admin_invitations_router
-from app.auth.admin import admin_access, authorize_admin_request, parse_admin_ids
+from app.auth.admin import (
+    admin_access,
+    authorize_admin_request,
+    configured_admin_ids,
+    validate_admin_ids,
+)
 from app.core import (
     DB_PATH,
     connect,
@@ -43,6 +49,11 @@ logger = logging.getLogger(__name__)
 class AdminConfig(BaseModel):
     public_player_enabled: bool = True
     allowed_admin_ids: list[str] | None = None
+
+    @field_validator("allowed_admin_ids")
+    @classmethod
+    def normalize_admin_ids(cls, values: list[str] | None) -> list[str] | None:
+        return validate_admin_ids(values) if values is not None else None
 
 
 app = create_app("GuestPlayer Admin")
@@ -81,9 +92,10 @@ async def shutdown() -> None:
 def admin_config() -> dict[str, Any]:
     with connect() as db:
         config = db.execute("SELECT * FROM configuration WHERE id=1").fetchone()
+    allowed = configured_admin_ids(config["allowed_admin_ids"] if config else None)
     return {"configuration": {
         "public_player_enabled": bool(config["public_player_enabled"]),
-        "allowed_admin_ids": sorted(parse_admin_ids(config["allowed_admin_ids"])),
+        "allowed_admin_ids": sorted(allowed),
     }}
 
 
@@ -92,7 +104,7 @@ def save_admin_config(payload: AdminConfig) -> dict[str, str]:
     with connect() as db:
         if payload.allowed_admin_ids is not None:
             db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
-                       (",".join(item.strip() for item in payload.allowed_admin_ids if item.strip()),))
+                       (json.dumps(payload.allowed_admin_ids),))
         db.execute("UPDATE configuration SET public_player_enabled=?, updated_at=? WHERE id=1",
                    (int(payload.public_player_enabled), now()))
     record_event("config", "info", "configuration updated")

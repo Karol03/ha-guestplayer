@@ -105,10 +105,10 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
       >
         {category === key && (results[bucket].length === 0
           ? <p role="status" className="notice">{hasMatches ? text[empty] : text.noResults}</p>
-          : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song" key={item.uri}>
+          : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song" key={item.result_id}>
             <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
-            {canAdd && key !== "artists" && <div className="song-actions">
-              <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
+            {canAdd && item.can_queue && <div className="song-actions">
+              <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { result_id: item.result_id, mode: "end" })}><PlayerIcon name="add" /></button>
             </div>}
           </li>)}</SongList>)}
       </div>)}

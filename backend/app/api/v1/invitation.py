@@ -81,29 +81,28 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
     if request.url.scheme != "https":
         return not_found_page()
 
-    client = _client(request)
-    retry_after = redemption_limiter.retry_after(client)
-    if retry_after is not None:
-        return not_found_page(retry_after)
+    with redemption_limiter.reserve(_client(request)) as attempt:
+        if isinstance(attempt, int):
+            return not_found_page(attempt)
 
-    if not _INVITATION_TOKEN.fullmatch(invitation_token):
-        redemption_limiter.record_failure(client)
-        return not_found_page()
-
-    db = connect()
-    try:
-        if not public_player_enabled(db):
+        if not _INVITATION_TOKEN.fullmatch(invitation_token):
+            attempt.failed = True
             return not_found_page()
-        device = identify(request.cookies.get(COOKIE_NAME))
-        if _same_invitation(db, invitation_token, device):
-            return success
-        result = redeem_invitation(db, invitation_token, summarize_device(request.headers))
-    finally:
-        db.close()
 
-    if result is None:
-        redemption_limiter.record_failure(client)
-        return not_found_page()
+        db = connect()
+        try:
+            if not public_player_enabled(db):
+                return not_found_page()
+            device = identify(request.cookies.get(COOKIE_NAME))
+            if _same_invitation(db, invitation_token, device):
+                return success
+            result = redeem_invitation(db, invitation_token, summarize_device(request.headers))
+        finally:
+            db.close()
+
+        if result is None:
+            attempt.failed = True
+            return not_found_page()
     access_token, max_age = result
     # Lax, not Strict: guests open the link from chat apps and QR scanners (cross-site), and the
     # cookie must survive the way home.

@@ -101,6 +101,19 @@ open the player through the proxy and look at the add-on's **Log** tab. Each req
 the client address. With a correct setting it is the guest's public IP; if you still see a
 `172.30.x.x` address, that is the proxy's address, and it is not covered by `trusted_proxies`.
 
+## Recovering admin access after an upgrade
+
+GuestPlayer denies admin access if the stored administrator allow-list is invalid or missing. An
+explicit JSON `[]` still permits any verified Home Assistant administrator. An empty value from an
+older version is ambiguous and is not converted to `[]` automatically.
+
+If locked out, stop the add-on and make a backup of its SQLite database (normally
+`/data/guestplayer.sqlite3`). Prefer restoring a known-good database backup. If the `configuration`
+row with `id = 1` is present, a trusted operator can instead use an offline SQLite editor to set
+its `allowed_admin_ids` column to a JSON array of the intended Home Assistant user IDs (not display
+names). Do not use `[]` unless all verified Home Assistant administrators should have access.
+Restart the add-on after restoring the configuration.
+
 ## Publishing the player through a Cloudflare Tunnel
 
 A Cloudflare Tunnel publishes the player under your domain with HTTPS, without opening ports on your

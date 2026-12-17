@@ -4,9 +4,12 @@ import hashlib
 import json
 import secrets
 import time
-from collections import defaultdict, deque
-from dataclasses import asdict
+from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from threading import Lock
 from uuid import uuid4
 
 from app.services.device_summary import DeviceSummary
@@ -24,49 +27,91 @@ def generate_device_key() -> str:
     return secrets.token_hex(4)
 
 
+@dataclass
+class _ClientAttempts:
+    failures: deque[float] = field(default_factory=deque)
+    pending: int = 0
+
+
+@dataclass
+class _Attempt:
+    failed: bool = False
+
+
 class FailureLimiter:
-    """Per-client sliding window; only failed attempts are recorded."""
+    """Per-client sliding window with reservations for attempts in progress."""
 
     def __init__(self, max_failures: int = 10, window_seconds: float = 300.0,
                  max_clients: int = 10000) -> None:
         self.max_failures = max_failures
         self.max_clients = max_clients
         self.window_seconds = window_seconds
-        self._failures: dict[str, deque[float]] = defaultdict(deque)
+        self._clients: dict[str, _ClientAttempts] = {}
+        self._lock = Lock()
 
-    def _prune(self, client: str, now: float) -> deque[float]:
-        failures = self._failures[client]
-        while failures and now - failures[0] >= self.window_seconds:
-            failures.popleft()
-        if not failures:
-            self._failures.pop(client, None)
-        return failures
-
-    def retry_after(self, client: str) -> int | None:
-        """Seconds until the client may retry, or None when not limited."""
-        now = time.monotonic()
-        failures = self._prune(client, now)
-        if len(failures) < self.max_failures:
+    def _prune(self, client: str, now: float) -> _ClientAttempts | None:
+        state = self._clients.get(client)
+        if state is None:
             return None
-        return max(1, int(self.window_seconds - (now - failures[0])) + 1)
+        while state.failures and now - state.failures[0] >= self.window_seconds:
+            state.failures.popleft()
+        if not state.failures and not state.pending:
+            del self._clients[client]
+            return None
+        return state
 
-    def record_failure(self, client: str) -> None:
-        now = time.monotonic()
-        self._prune(client, now)
-        if client not in self._failures and len(self._failures) >= self.max_clients:
-            # Bound memory: drop expired windows, then the clients whose last failure is oldest.
-            for known in list(self._failures):
-                self._prune(known, now)
-            while len(self._failures) >= self.max_clients:
-                oldest = min(self._failures, key=lambda key: self._failures[key][-1])
-                self._failures.pop(oldest)
-        self._failures[client].append(now)
+    def _reserve(self, client: str) -> _ClientAttempts | int:
+        with self._lock:
+            now = time.monotonic()
+            state = self._prune(client, now)
+            if state is None:
+                if len(self._clients) >= self.max_clients:
+                    for known in list(self._clients):
+                        self._prune(known, now)
+                    if len(self._clients) >= self.max_clients:
+                        oldest = min(
+                            (key for key, entry in self._clients.items() if not entry.pending),
+                            key=lambda key: self._clients[key].failures[-1],
+                            default=None,
+                        )
+                        if oldest is None:
+                            return 1
+                        del self._clients[oldest]
+                state = self._clients[client] = _ClientAttempts()
+            if len(state.failures) + state.pending >= self.max_failures:
+                if state.pending:
+                    return 1
+                return max(1, int(self.window_seconds - (now - state.failures[0])) + 1)
+            state.pending += 1
+            return state
+
+    @contextmanager
+    def reserve(self, client: str) -> Iterator[_Attempt | int]:
+        """Yield an attempt to settle on exit, or a Retry-After value if blocked."""
+        state = self._reserve(client)
+        if isinstance(state, int):
+            yield state
+            return
+        attempt = _Attempt()
+        try:
+            yield attempt
+        finally:
+            with self._lock:
+                now = time.monotonic()
+                state.pending -= 1
+                if attempt.failed:
+                    state.failures.append(now)
+                self._prune(client, now)
 
     def reset(self, client: str | None = None) -> None:
-        if client is None:
-            self._failures.clear()
-        else:
-            self._failures.pop(client, None)
+        with self._lock:
+            clients = list(self._clients) if client is None else [client]
+            for key in clients:
+                state = self._clients.get(key)
+                if state is not None and state.pending:
+                    state.failures.clear()
+                else:
+                    self._clients.pop(key, None)
 
 
 redemption_limiter = FailureLimiter()

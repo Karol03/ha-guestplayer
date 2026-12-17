@@ -12,7 +12,7 @@ from app.services.invitations import PRIVILEGES
 
 main.run_migrations()
 with main.connect() as db:
-    db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ("admin",))
+    db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
     db.execute("DELETE FROM devices")
     db.execute("DELETE FROM invitation_privileges")
     db.execute("DELETE FROM invitations")

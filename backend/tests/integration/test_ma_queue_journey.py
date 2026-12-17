@@ -9,7 +9,8 @@ def test_queue_journey(fake_ma, issue_access) -> None:
         connected_state(client, headers)
         track = client.get("/api/v1/player/search?q=found", headers=headers).json()["tracks"][0]
         added = client.post("/api/v1/player/actions", headers=headers,
-                            json={"action": "add_to_queue", "params": {"uri": track["uri"], "mode": "end"}})
+                            json={"action": "add_to_queue",
+                                  "params": {"result_id": track["result_id"], "mode": "end"}})
         assert added.json()["applied"] is True
         fake_ma.push("queue_items_updated", None, "p1")
         wait_until(lambda: len(client.get("/api/v1/player/queue", headers=headers).json()["items"]) == 3)
@@ -28,7 +29,7 @@ def test_queue_limit_uses_fresh_state_and_matches_http_and_websocket(fake_ma, is
         fake_ma.items = [{"queue_item_id": f"entry-{i}"} for i in range(350)]
         fake_ma.queue["current_index"] = 250  # 99 waiting, behind a long playback history
         track = client.get("/api/v1/player/search?q=found", headers=headers).json()["tracks"][0]
-        action = {"action": "add_to_queue", "params": {"uri": track["uri"], "mode": "end"}}
+        action = {"action": "add_to_queue", "params": {"result_id": track["result_id"], "mode": "end"}}
         assert client.post("/api/v1/player/actions", headers=headers, json=action).json()["applied"]
         response = client.post("/api/v1/player/actions", headers=headers, json=action).json()
         assert (response["applied"], response["status"]) == (False, "queue_full")
@@ -51,22 +52,24 @@ def test_device_quota_follows_pending_entries_across_devices_and_queue_changes(f
     fake_ma.album_tracks = [{"uri": "library://track/1"}] * 20
     with TestClient(app) as client:
         connected_state(client, headers)
-        for guest in (headers, other):
-            client.get("/api/v1/player/search?q=mixed+search", headers=guest)
+        found, other_found = [
+            client.get("/api/v1/player/search?q=mixed+search", headers=guest).json()
+            for guest in (headers, other)
+        ]
 
         def act(guest, action, **params):
             return client.post("/api/v1/player/actions", headers=guest,
                                json={"action": action, "params": params}).json()
 
-        album, track = "library://album/3", "library://track/2"
-        assert act(headers, "add_to_queue", uri=album)["applied"]
-        assert act(headers, "add_to_queue", uri=album)["applied"]
-        assert act(headers, "add_to_queue", uri=track)["status"] == "device_queue_limit"
-        assert act(other, "add_to_queue", uri=track)["applied"]
+        album, track = found["albums"][0]["result_id"], found["tracks"][0]["result_id"]
+        assert act(headers, "add_to_queue", result_id=album)["applied"]
+        assert act(headers, "add_to_queue", result_id=album)["applied"]
+        assert act(headers, "add_to_queue", result_id=track)["status"] == "device_queue_limit"
+        assert act(other, "add_to_queue", result_id=other_found["tracks"][0]["result_id"])["applied"]
         assert act(headers, "remove_item", queue_item_id="added-2")["applied"]
-        assert act(headers, "add_to_queue", uri=track)["applied"]
+        assert act(headers, "add_to_queue", result_id=track)["applied"]
         fake_ma.queue["current_index"] = 2  # the first added track is now playing
-        assert act(headers, "add_to_queue", uri=track)["applied"]
-        assert act(headers, "add_to_queue", uri=track)["status"] == "device_queue_limit"
+        assert act(headers, "add_to_queue", result_id=track)["applied"]
+        assert act(headers, "add_to_queue", result_id=track)["status"] == "device_queue_limit"
         assert act(headers, "clear_queue")["applied"]
-        assert act(headers, "add_to_queue", uri=album)["applied"]
+        assert act(headers, "add_to_queue", result_id=album)["applied"]

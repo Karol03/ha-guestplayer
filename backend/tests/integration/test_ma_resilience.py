@@ -36,7 +36,7 @@ def test_unconfigured_behaves_as_denied(monkeypatch, issue_access) -> None:
         assert client.get("/api/v1/player/queue", headers=headers).json() == {"items": []}
     # The admin app never connects to Music Assistant; it shows the status the guest app stored.
     with connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids='' WHERE id=1")
+        db.execute("UPDATE configuration SET allowed_admin_ids='[]' WHERE id=1")
     with TestClient(admin_app) as admin:
         health = admin.get("/api/v1/admin/health", headers={
             "x-ha-verified-user": "x",

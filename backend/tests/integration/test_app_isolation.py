@@ -47,7 +47,7 @@ def test_admin_health_shows_status_stored_by_guest_app() -> None:
     core.run_migrations()
     core.save_ma_status("connected", "2026-12-17T10:00:00+00:00")
     with core.connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
+        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
     with TestClient(admin_app.app) as client:
         health = client.get("/api/v1/admin/health", headers=ADMIN).json()
     assert health["music_assistant"]["status"] == "connected"
@@ -73,7 +73,7 @@ def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorizatio
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "admin.sqlite3")
     core.run_migrations()
     with core.connect() as db:
-        db.execute("UPDATE configuration SET allowed_admin_ids='admin' WHERE id=1")
+        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
     (tmp_path / "index.html").write_text("admin panel", encoding="utf-8")
     (tmp_path / "panel.js").write_text("admin script", encoding="utf-8")
     router = admin_app.app.router

@@ -14,7 +14,7 @@ def _authorized_database(tmp_path, monkeypatch) -> None:
     with core.connect() as db:
         db.execute(
             "UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
-            ("admin",),
+            ('["admin"]',),
         )
 
 
@@ -201,6 +201,24 @@ def test_empty_allow_list_admits_any_ingress_administrator(tmp_path, monkeypatch
         with core.connect() as db:
             db.execute("UPDATE configuration SET allowed_admin_ids='[\"someone-else\"]' WHERE id=1")
         assert client.get("/api/v1/admin/invitations", headers=headers).status_code == 403
+        member = {**headers, "X-HA-Verified-User": "someone-else"}
+        assert client.get("/api/v1/admin/invitations", headers=member).status_code == 200
+
+
+@pytest.mark.parametrize("stored", ['["admin"]'[:-1], "{}", "[1]", "", None])
+def test_invalid_or_missing_allow_list_denies_ingress_administrator(tmp_path, monkeypatch, stored) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    with core.connect() as db:
+        if stored is None:
+            db.execute("DELETE FROM configuration WHERE id=1")
+        else:
+            db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", (stored,))
+    with TestClient(admin_app.app) as client:
+        assert client.get("/api/v1/admin/invitations", headers=_headers()).status_code == 403
+    with core.connect() as db:
+        assert db.execute(
+            "SELECT message FROM events WHERE category='auth' ORDER BY id DESC LIMIT 1"
+        ).fetchone()[0] == "administrator authorization denied: invalid allow-list configuration"
 
 
 def test_past_start_is_clamped_to_now(tmp_path, monkeypatch) -> None:

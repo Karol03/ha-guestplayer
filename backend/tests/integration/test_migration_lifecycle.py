@@ -1,5 +1,7 @@
+import json
 from pathlib import Path
 
+import pytest
 from app import core
 
 
@@ -9,7 +11,7 @@ def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, 
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 10
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 11
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert not tables & {"collection", "playback", "source", "refresh_state"}
         columns = {row[1] for row in db.execute("PRAGMA table_info(configuration)")}
@@ -21,7 +23,7 @@ def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, 
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 10
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 11
 
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:
@@ -136,3 +138,30 @@ def test_migration_0010_preserves_existing_invited_device(tmp_path: Path, monkey
         assert tuple(row) == ("Guest", "key", invitation_id, stamp, None)
     device = identify(token)
     assert device is not None and device["device_id"] == "d"
+
+
+@pytest.mark.parametrize(("legacy_value", "ids"), [
+    ("admin", ["admin"]),
+    ("admin, second-id", ["admin", "second-id"]),
+    ('["admin"]', ["admin"]),
+    ("[]", []),
+    ("", None),
+    ("admin,", None),
+    ("{}", None),
+    ("123", None),
+])
+def test_migration_0011_only_converts_unambiguous_legacy_admin_ids(tmp_path, monkeypatch, legacy_value, ids) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:10])
+        core.run_migrations()
+        with core.connect() as db:
+            db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", (legacy_value,))
+
+    core.run_migrations()
+    with core.connect() as db:
+        raw = db.execute("SELECT allowed_admin_ids FROM configuration WHERE id=1").fetchone()[0]
+    if ids is None:
+        assert raw == legacy_value
+    else:
+        assert json.loads(raw) == ids

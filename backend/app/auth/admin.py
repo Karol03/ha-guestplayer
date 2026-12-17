@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from fastapi import HTTPException, Request
 
@@ -11,6 +12,7 @@ from app.api.origin import require_csrf
 from app.core import connect, record_event
 
 ADMIN_GROUP = "system-admin"
+ADMIN_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def require_admin(verified_user: str | None, verified_source: str | None = None,
@@ -28,22 +30,35 @@ def require_admin(verified_user: str | None, verified_source: str | None = None,
         raise HTTPException(403, "administrator access denied")
     with connect() as db:
         row = db.execute("SELECT allowed_admin_ids FROM configuration WHERE id=1").fetchone()
-        allowed = parse_admin_ids(row["allowed_admin_ids"] if row else "")
+    allowed = configured_admin_ids(row["allowed_admin_ids"] if row else None)
     # An empty allow-list permits any verified Home Assistant administrator.
     if allowed and verified_user not in allowed:
         record_event("auth", "warning", "administrator authorization denied")
         raise HTTPException(403, "administrator access denied")
 
 
-def parse_admin_ids(raw: str | None) -> set[str]:
-    raw = (raw or "").strip()
-    if raw.startswith("["):
+def validate_admin_ids(values: object) -> list[str]:
+    if not isinstance(values, list):
+        raise TypeError("administrator IDs must be a list")
+    normalized = []
+    for value in values:
+        if not isinstance(value, str):
+            raise TypeError("administrator IDs must be strings")
+        admin_id = value.strip()
+        if not ADMIN_ID_PATTERN.fullmatch(admin_id):
+            raise ValueError("administrator IDs must contain only ASCII letters, digits, hyphens or underscores")
+        normalized.append(admin_id)
+    return normalized
+
+
+def configured_admin_ids(raw: str | None) -> set[str]:
+    if isinstance(raw, str):
         try:
-            values = json.loads(raw)
-        except ValueError:
-            values = []
-        return {str(value).strip() for value in values if str(value).strip()} if isinstance(values, list) else set()
-    return {value.strip() for value in raw.split(",") if value.strip()}
+            return set(validate_admin_ids(json.loads(raw)))
+        except (TypeError, ValueError, RecursionError):
+            pass
+    record_event("auth", "warning", "administrator authorization denied: invalid allow-list configuration")
+    raise HTTPException(403, "administrator access denied")
 
 
 def authorize_admin_request(request: Request) -> None:

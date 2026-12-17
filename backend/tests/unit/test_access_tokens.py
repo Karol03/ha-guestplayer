@@ -38,27 +38,55 @@ def test_token_is_64_random_bytes_and_hash_is_sha256_hex() -> None:
     assert len(generate_device_key()) == 8
 
 
-def test_limiter_blocks_per_client_and_expires(monkeypatch) -> None:
+def test_limiter_counts_pending_and_failed_attempts_per_client(monkeypatch) -> None:
     clock = [1000.0]
     monkeypatch.setattr("app.services.access_tokens.time.monotonic", lambda: clock[0])
     limiter = FailureLimiter(max_failures=2, window_seconds=10)
-    assert limiter.retry_after("a") is None
-    limiter.record_failure("a")
-    limiter.record_failure("a")
-    assert limiter.retry_after("a") >= 1
-    assert limiter.retry_after("b") is None
+    with limiter.reserve("a") as first, limiter.reserve("a") as second:
+        assert not isinstance(first, int)
+        assert not isinstance(second, int)
+        with limiter.reserve("a") as blocked, limiter.reserve("b") as other:
+            assert isinstance(blocked, int) and blocked >= 1
+            assert not isinstance(other, int)
+        first.failed = True
+    with limiter.reserve("a") as replacement:
+        assert not isinstance(replacement, int)
+        replacement.failed = True
+    with limiter.reserve("a") as blocked:
+        assert isinstance(blocked, int) and blocked >= 1
     clock[0] += 11
-    assert limiter.retry_after("a") is None
-    limiter.record_failure("a")
-    limiter.record_failure("a")
-    limiter.reset("a")
-    assert limiter.retry_after("a") is None
+    with limiter.reserve("a") as available:
+        assert not isinstance(available, int)
 
 
-def test_limiter_memory_is_bounded() -> None:
-    limiter = FailureLimiter(max_failures=1, window_seconds=300, max_clients=3)
-    for client in ("a", "b", "c", "d", "e"):
-        limiter.record_failure(client)
-    assert len(limiter._failures) == 3
-    assert limiter.retry_after("e") is not None
-    assert limiter.retry_after("a") is None
+def test_limiter_evicts_only_inactive_clients_at_capacity(monkeypatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("app.services.access_tokens.time.monotonic", lambda: clock[0])
+    limiter = FailureLimiter(max_failures=1, window_seconds=10, max_clients=2)
+    with limiter.reserve("a") as active:
+        assert not isinstance(active, int)
+        clock[0] += 11
+        with limiter.reserve("b") as old:
+            assert not isinstance(old, int)
+            old.failed = True
+        with limiter.reserve("c") as replacement:
+            assert not isinstance(replacement, int)
+            with limiter.reserve("a") as same, limiter.reserve("d") as new:
+                assert isinstance(same, int) and same >= 1
+                assert isinstance(new, int) and new >= 1
+        with limiter.reserve("b") as evicted:
+            assert not isinstance(evicted, int)
+
+
+def test_limiter_reset_clears_failures_but_keeps_reservations() -> None:
+    limiter = FailureLimiter(max_failures=2)
+    with limiter.reserve("a") as failed:
+        assert not isinstance(failed, int)
+        failed.failed = True
+    with limiter.reserve("a") as active:
+        assert not isinstance(active, int)
+        limiter.reset("a")
+        with limiter.reserve("a") as available:
+            assert not isinstance(available, int)
+            with limiter.reserve("a") as blocked:
+                assert isinstance(blocked, int) and blocked >= 1

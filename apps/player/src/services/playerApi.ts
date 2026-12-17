@@ -4,7 +4,7 @@ import { apiClient } from "./apiClient";
 export type Privilege = InvitationPrivilege;
 export type ConnectionStatus = "unconfigured" | "connecting" | "connected" | "unavailable" | "auth_failed";
 export interface QueueItem { queue_item_id: string; position: number; title: string | null; artist: string | null }
-export interface SearchItem { uri: string; title: string | null; artist: string | null }
+export interface SearchItem { result_id: string; can_queue: boolean; title: string | null; artist: string | null }
 export interface SearchResults {
   tracks: SearchItem[];
   artists: SearchItem[];

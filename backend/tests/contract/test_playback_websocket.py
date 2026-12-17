@@ -6,6 +6,7 @@ import pytest
 from app import guest_app
 from app.guest_app import app
 from app.services import rate_limit
+from conftest import connected_state
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -16,6 +17,33 @@ def test_websocket_requires_access_token_and_subscription(player_headers) -> Non
     ) as socket:
         socket.send_json({"type": "subscribe"})
         assert socket.receive_json()["type"] == "state"
+
+
+def test_guest_state_and_queue_omit_internal_metadata(fake_ma, issue_access) -> None:
+    headers = issue_access(["queue_visibility"])[0]
+    fake_ma.queue["current_item"]["image"] = {"path": "/private/current-art"}
+    fake_ma.items[0].update(image={"path": "/private/queue-art"}, added_by="internal-user")
+
+    def assert_public_queue(items):
+        assert items[0]["queue_item_id"] == "a"
+        assert all("image_ref" not in item and "added_by" not in item for item in items)
+
+    def assert_public_state(state):
+        assert state["player"]["name"] == "Kitchen"
+        assert "player_id" not in state["player"]
+        assert state["track"]["title"] == "Song"
+        assert "image_ref" not in state["track"]
+        assert_public_queue(state["queue"])
+
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        assert_public_state(client.get("/api/v1/player/state", headers=headers).json())
+        assert_public_queue(client.get("/api/v1/player/queue", headers=headers).json()["items"])
+        with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
+            socket.send_json({"type": "subscribe"})
+            state = socket.receive_json()
+            assert state["type"] == "state"
+            assert_public_state(state)
 
 
 def test_websocket_handshake_without_valid_cookie_is_closed() -> None:
