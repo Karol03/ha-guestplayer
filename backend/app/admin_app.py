@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,24 @@ async def protect_admin_assets(request, call_next):
         return JSONResponse({"error": {"code": "forbidden", "message": "ingress required"}}, status_code=404)
     return await call_next(request)
 
+
+class CollapseSlashes:
+    """Home Assistant ingress can forward the panel as //admin/ (ingress_entry joined to a URL that
+    already ends in "/"). Collapse repeated slashes before routing, so //admin/ and //api/... reach
+    the same routes, and the asset check above, as their single-slash forms."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] in ("http", "websocket") and "//" in scope["path"]:
+            path = re.sub(r"/{2,}", "/", scope["path"])
+            scope = {**scope, "path": path, "raw_path": path.encode("latin-1", "replace")}
+        await self.inner(scope, receive, send)
+
+
+# Added last, so it runs first: before protect_admin_assets and before routing.
+app.add_middleware(CollapseSlashes)
 
 project_root = Path(__file__).resolve().parents[2]
 admin_dist = Path(os.getenv("GUESTPLAYER_ADMIN_DIST", str(project_root / "apps" / "admin" / "dist")))

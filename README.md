@@ -3,6 +3,10 @@
 The backend exposes the player listener on port 8000 and the administrator surface through
 Home Assistant ingress. Persistent state is stored in `/data`.
 
+Setup, all options (`ma_player_id`, `public_url`, `trusted_proxies`…) and publishing the player
+through a Cloudflare Tunnel are described in [DOCS.md](DOCS.md), which Home Assistant also shows in
+the add-on's Documentation tab.
+
 ## Music Assistant
 
 Playback is proxied to [Music Assistant](https://music-assistant.io/) over its WebSocket API.
@@ -11,6 +15,7 @@ Playback is proxied to [Music Assistant](https://music-assistant.io/) over its W
 |--------|---------|
 | `ma_url` | Music Assistant base URL, e.g. `http://homeassistant.local:8095` |
 | `ma_token` | Long-lived Music Assistant token (secret; never logged or sent to guests) |
+| `ma_player_id` | Player guests control; empty means the first available player |
 
 If either option is empty the connection status is `unconfigured` and all player actions are no-ops.
 Guest privileges: `stop` (play/pause), `forward` (previous/next/seek), `volume`, `queuing` (search and
@@ -20,12 +25,17 @@ required privilege are no-ops (`applied: false`) and never reach Music Assistant
 ## Guest access
 
 The player is unavailable (generic 404) without an access token. Guests open the invitation URL
-`https://<host>/invitation?token=<invitation token>`; if the invitation is active, within its dates and
-below its usage limit, the backend registers a device (named from the `User-Agent`), issues a 64-byte
-access token in the `gp_access` cookie (`HttpOnly; Secure; SameSite=Strict`) and redirects to the player.
+`<public_url>/invitation#token=<invitation token>`. The token is in the URL fragment, which browsers
+never send to a server, so it does not reach any access log; the page posts it to `POST /invitation`.
+Links in the older `?token=` form still work, and nginx logs requests without query strings.
 
-- Serve the player over HTTPS: browsers do not store `Secure` cookies over plain HTTP (localhost is exempt).
-- The token is re-verified on every page, API call and WebSocket message, so deactivating a device or
-  invitation takes effect immediately.
-- Redemption is a `GET` with side effects; link previewers that prefetch the URL can consume a use.
-- Failed redemptions are rate limited per client address (10 failures / 5 minutes).
+If the invitation is active, within its dates and below its usage limit, the backend registers a
+device (named from the `User-Agent`), issues an access token in the `gp_access` cookie
+(`HttpOnly; SameSite=Lax`, `Secure` when `public_url` or the request is HTTPS) and opens the player.
+
+- Serve the player over HTTPS: browsers do not send `Secure` cookies over plain HTTP.
+- The token is re-verified on every page and API call, and every two seconds on open WebSockets,
+  so deactivating a device or invitation takes effect almost immediately.
+- Failed redemptions are rate limited per client address (10 failures / 5 minutes); behind a reverse
+  proxy set `trusted_proxies` so the limit counts guests, not the proxy.
+- Authorized guests are limited per device: 20 searches and 60 player actions per minute.

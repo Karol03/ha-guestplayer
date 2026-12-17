@@ -155,3 +155,27 @@ def test_denied_actions_do_not_use_up_the_limit() -> None:
     for _ in range(ACTIONS_PER_MINUTE + 5):
         assert asyncio.run(proxy.perform(device("volume"), "pause", {})).applied is False
     assert asyncio.run(proxy.perform(device("stop"), "pause", {})).applied is True
+
+
+def test_resync_logs_player_ids_when_ma_player_id_is_missing_or_wrong(caplog) -> None:
+    class Players(StubClient):
+        def __init__(self, player_id):
+            super().__init__(STATUS_CONNECTED)
+            self.options = type("Options", (), {"player_id": player_id})()
+
+        async def request(self, command, args=None, timeout=None):
+            if command == "players/all":
+                return [{"player_id": "media_player.kitchen", "display_name": "Kitchen"}]
+            return []
+
+    for configured in (None, "media_player.missing"):
+        proxy = MusicAssistantProxy()
+        proxy.client = Players(configured)  # type: ignore[assignment]
+        caplog.clear()
+        asyncio.run(proxy._resync())
+        assert "'Kitchen' = media_player.kitchen" in caplog.text
+    assert proxy.player is None
+    proxy.client = Players("media_player.kitchen")  # type: ignore[assignment]
+    caplog.clear()
+    asyncio.run(proxy._resync())
+    assert proxy.player["player_id"] == "media_player.kitchen" and caplog.text == ""

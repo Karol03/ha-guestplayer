@@ -251,9 +251,14 @@ class MusicAssistantProxy:
         players = await self.client.request(MA_COMMANDS["players"])
         available = [p for p in players or [] if isinstance(p, dict) and p.get("available", True)]
         preferred = self._preferred_player_id()
-        if preferred:
-            available = [p for p in available if p.get("player_id") == preferred]
-        self.player = available[0] if available else None
+        matching = [p for p in available if p.get("player_id") == preferred] if preferred else available
+        if not preferred or not matching:
+            # Shown in the add-on log, so the administrator can copy an id into ma_player_id.
+            listing = ", ".join(f"{p.get('display_name') or p.get('name')!r} = {p.get('player_id')}"
+                                for p in available) or "none"
+            reason = "ma_player_id is not set" if not preferred else "ma_player_id matches no available player"
+            logger.warning("%s; available Music Assistant players: %s", reason, listing)
+        self.player = matching[0] if matching else None
         await self._refresh_queue()
         await self._publish()
         self._report_health()

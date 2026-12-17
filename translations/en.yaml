@@ -1,0 +1,24 @@
+configuration:
+  ma_url:
+    name: Music Assistant URL
+    description: For example http://homeassistant.local:8095
+  ma_token:
+    name: Music Assistant token
+    description: Long-lived token created in Music Assistant. Never sent to guests.
+  ma_player_id:
+    name: Music Assistant player ID
+    description: >-
+      Player that guests control. Leave empty and start the add-on: the Log tab lists the
+      available players with their IDs. See the Documentation tab.
+  public_url:
+    name: Public player address
+    description: >-
+      Address guests open, scheme and host only, e.g. https://guestplayer.example.com.
+      Required for creating invitations.
+  trusted_proxies:
+    name: Trusted reverse proxies
+    description: >-
+      IPs or CIDR networks of proxies in front of port 8000, e.g. 172.30.32.0/23 for the
+      Cloudflared add-on. Leave empty without a proxy. See the Documentation tab.
+network:
+  8000/tcp: Guest player (publish through a reverse proxy or Cloudflare Tunnel)

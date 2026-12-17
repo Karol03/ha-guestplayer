@@ -1,0 +1,132 @@
+# GuestPlayer
+
+GuestPlayer lets guests control a Music Assistant player from their phones. You create invitations
+in the admin panel (sidebar → GuestPlayer, Home Assistant administrators only); a guest opens the
+invitation link or scans its QR code and gets a player limited to the privileges you chose.
+
+The add-on has two parts:
+
+- **Admin panel**: reachable only through Home Assistant (ingress), never from the internet.
+- **Guest player**: port `8000`, meant to be published on the internet, for example through a
+  Cloudflare Tunnel. Everything on it requires an access token from an invitation.
+
+## Configuration
+
+After changing any option, restart the add-on.
+
+### `ma_url` and `ma_token`
+
+The Music Assistant address, for example `http://homeassistant.local:8095`, and a Music Assistant
+long-lived token. The token stays in the add-on: it is never logged and never sent to guests.
+
+### `ma_player_id`
+
+The Music Assistant player that guests control, for example `media_player.living_room` or the
+player's internal ID. When it is empty, GuestPlayer uses the first available player, which may change
+when players come and go, so set it if you have more than one player.
+
+To find the ID:
+
+1. Fill in `ma_url` and `ma_token`, leave `ma_player_id` empty and start the add-on.
+2. Open the add-on's **Log** tab. GuestPlayer lists the available players:
+
+   ```
+   ma_player_id is not set; available Music Assistant players: 'Living room' = media_player.living_room, 'Kitchen' = 7f3c…
+   ```
+
+3. Copy the ID after `=` of the player you want into `ma_player_id` and restart the add-on.
+
+If the ID does not match any available player (a typo, or the player is switched off), the log shows
+the same list with `ma_player_id matches no available player`, and guests see the player as
+unavailable until it comes back.
+
+### `public_url`
+
+The address guests use to open the player, as they type it in the browser: scheme and host only, no
+path, for example `https://guestplayer.example.com`. It is **required**: the admin panel refuses to
+create invitations until it is set.
+
+GuestPlayer uses it to:
+
+- build the invitation link and QR code (`https://guestplayer.example.com/invitation#token=…`);
+- mark the access cookie `Secure` when it starts with `https://`;
+- accept WebSocket connections from that origin even when a reverse proxy rewrites the `Host` header.
+
+Use `https://`. Browsers do not send `Secure` cookies over plain HTTP, so after this change the
+player does not work over `http://<IP>:8000` in your local network, only through `public_url`.
+
+Invitation links contain the address they were created with. If you change `public_url`, create new
+invitations; old links still point to the old address.
+
+### `trusted_proxies`
+
+The addresses of reverse proxies that forward guest traffic to port `8000` (Cloudflare Tunnel,
+NGINX Proxy Manager, Caddy, Traefik…). Each entry is an IP address or a network in CIDR notation, for
+example `172.30.32.0/23` or `192.168.1.10`.
+
+For requests that come from one of these addresses, GuestPlayer believes the proxy's
+`X-Forwarded-For` (the guest's real IP address) and `X-Forwarded-Proto` (`https`) headers. From any
+other address it ignores them, so nobody can fake them by sending the headers directly.
+
+Why it matters: failed invitation attempts are limited per IP address (10 failures in 5 minutes).
+Without `trusted_proxies`, every guest coming through the proxy has the proxy's address, so ten
+mistyped links from anyone would block invitations for everyone for five minutes.
+
+Leave it empty only when guests connect to port `8000` directly, without any proxy.
+
+Which address to enter:
+
+| The proxy runs… | `trusted_proxies` |
+|---|---|
+| as a Home Assistant add-on (for example Cloudflared) | `172.30.32.0/23` (the add-on network of Home Assistant) |
+| on another machine in your network | that machine's IP, for example `192.168.1.10` |
+| in Docker on the Home Assistant host, outside add-ons | the Docker bridge gateway, usually `172.17.0.1` |
+
+`172.30.32.0/23` trusts every add-on on that network. Narrow it to a single address once you know it:
+open the player through the proxy and look at the add-on's **Log** tab. Each request line starts with
+the client address. With a correct setting it is the guest's public IP; if you still see a
+`172.30.x.x` address, that is the proxy's address, and it is not covered by `trusted_proxies`.
+
+## Publishing the player through a Cloudflare Tunnel
+
+A Cloudflare Tunnel publishes the player under your domain with HTTPS, without opening ports on your
+router. Publish **only** the guest player; the admin panel is not reachable on port `8000` anyway.
+
+### With the Cloudflared add-on
+
+1. Install and set up the Cloudflared add-on (community add-on repository) as its documentation
+   describes, so that it already works with your domain.
+2. In its configuration, add the player as an additional host:
+
+   ```yaml
+   additional_hosts:
+     - hostname: guestplayer.example.com
+       service: http://192.168.1.20:8000
+   ```
+
+   Replace `guestplayer.example.com` with the hostname for guests and `192.168.1.20` with the IP
+   address of your Home Assistant machine. Restart the Cloudflared add-on.
+
+### With a tunnel managed in the Cloudflare dashboard
+
+1. In Cloudflare Zero Trust, open **Networks → Tunnels**, choose your tunnel and add a
+   **Public hostname**.
+2. Subdomain and domain: the address for guests, for example `guestplayer` + `example.com`.
+3. Service: type `HTTP`, URL `192.168.1.20:8000` (the IP address of your Home Assistant machine).
+
+### Then, in GuestPlayer
+
+1. Set `public_url` to `https://guestplayer.example.com` (the same hostname as in the tunnel).
+2. Set `trusted_proxies`:
+   - Cloudflared as a Home Assistant add-on: `172.30.32.0/23`;
+   - `cloudflared` on another machine: that machine's IP.
+3. Restart GuestPlayer, create an invitation and open its link on a phone using mobile data
+   (not your Wi-Fi), to test the path from the internet.
+
+### Things to check in Cloudflare
+
+- **No Cloudflare Access on this hostname.** Access would ask guests to log in with Cloudflare.
+  GuestPlayer already lets in only people with an invitation.
+- **WebSockets enabled** (Network settings of the domain; on by default). The player uses them for
+  live updates.
+- Do not forward port `8000` on your router as well. With the tunnel, nothing else needs to be open.

@@ -61,3 +61,13 @@ def test_applications_wait_for_migrations_instead_of_running_them(tmp_path, monk
     core.run_migrations()
     with TestClient(admin_app.app), TestClient(guest_app.app):
         assert core.schema_version() == len(core.MIGRATIONS)
+
+
+def test_admin_paths_with_doubled_slashes_from_ingress_reach_the_panel(tmp_path, monkeypatch) -> None:
+    # Supervisor forwards the panel as //admin/ when ingress_entry is joined to a URL ending in "/".
+    with TestClient(admin_app.app) as client:
+        assert client.get("http://testserver//api/v1/admin/config", headers=ADMIN).status_code == 200
+        assert client.get("http://testserver//api/v1/admin/config").status_code == 401
+        assert client.get("http://testserver//admin/").status_code == 404  # still no panel without Supervisor
+        if admin_app.admin_dist.exists():
+            assert client.get("http://testserver//admin/", headers=ADMIN).status_code == 200
