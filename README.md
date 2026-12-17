@@ -48,3 +48,24 @@ over HTTP.
 - Failed redemptions are rate limited per client address (10 failures / 5 minutes); behind a reverse
   proxy set `trusted_proxies` so the limit counts guests, not the proxy.
 - Authorized guests are limited per device: 20 searches and 60 player actions per minute.
+
+## Backend dependencies
+
+`backend/pyproject.toml` declares direct dependencies. The Docker image installs from the
+generated `backend/requirements.txt` lockfile. `backend/requirements-test.txt` also locks the
+test dependencies and uses the same versions for shared packages.
+
+To run backend tests locally with Python 3.12, use these commands from the repository root in a virtual
+environment:
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r backend/requirements-test.txt
+python -m pytest backend/tests
+```
+
+After editing `pyproject.toml`, regenerate both lockfiles from `backend` with `uv`, in order:
+
+```sh
+uv pip compile --no-config --universal --python-version 3.12 --generate-hashes --no-strip-extras pyproject.toml -o requirements.txt
+uv pip compile --no-config --universal --python-version 3.12 --generate-hashes --no-strip-extras --extra test -c requirements.txt pyproject.toml -o requirements-test.txt
+```

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "guestplayer-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-# Keep in step with requirements.txt, which the Docker image installs.
+# Regenerate the requirements lockfiles after changing dependencies here.
 dependencies = [
   "fastapi==0.168.1",
   "starlette==1.10.0",
