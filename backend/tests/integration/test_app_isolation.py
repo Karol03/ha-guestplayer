@@ -33,6 +33,29 @@ def test_admin_app_has_no_guest_player_routes(player_headers) -> None:
                            json={"action": "pause"}).status_code == 404
 
 
+def test_guest_csp_covers_the_player_and_html_errors_only(tmp_path, monkeypatch, player_headers) -> None:
+    (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (tmp_path / "player.js").write_text("export {};", encoding="utf-8")
+    monkeypatch.setattr(guest_app, "player_dist", tmp_path)
+
+    with TestClient(guest_app.app) as client:
+        page = client.get("/", headers=player_headers)
+        assert page.status_code == 200
+        policies = page.headers.get_list("content-security-policy")
+        assert len(policies) == 1
+        assert "frame-ancestors 'none'" in policies[0]
+        assert "script-src 'self'" in policies[0]
+        assert "connect-src 'self'" in policies[0]
+
+        missing = client.get("/")
+        assert missing.status_code == 404
+        assert missing.headers.get_list("content-security-policy") == ["default-src 'none'; frame-ancestors 'none'"]
+        for path in ("/player.js", "/api/v1/session"):
+            response = client.get(path, headers=player_headers)
+            assert response.status_code == 200
+            assert "content-security-policy" not in response.headers
+
+
 def test_admin_app_never_imports_music_assistant() -> None:
     code = ("import sys; import app.admin_app; "
             "bad = [m for m in sys.modules if m.endswith(('ma_proxy', 'music_assistant', 'guest_app'))]; "
@@ -97,6 +120,12 @@ def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorizatio
             response = client.get(url, headers=ADMIN)
             assert response.status_code == 200
             assert response.text == content
+            policies = response.headers.get_list("content-security-policy")
+            if path.endswith("/"):
+                assert len(policies) == 1
+                assert "frame-ancestors 'self'" in policies[0]
+            else:
+                assert not policies
             monkeypatch.setenv("GUESTPLAYER_INGRESS_TOKEN", "test-token")
             assert client.get(url, headers=ADMIN).status_code == 404
             assert client.get(url, headers={**ADMIN, "X-Ingress-Token": "test-token"}).status_code == 200

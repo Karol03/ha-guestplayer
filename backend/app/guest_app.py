@@ -83,7 +83,14 @@ class Hub:
 
 
 hub = Hub()
-app = create_app("GuestPlayer")
+app = create_app(
+    "GuestPlayer",
+    html_csp=(
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+)
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins(), allow_methods=["GET", "POST", "PUT"],
                    allow_headers=["content-type", "x-ingress-user", "x-ingress-source"])
 

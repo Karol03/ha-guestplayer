@@ -13,6 +13,9 @@ RUN apt-get update \
     && useradd --system --user-group --no-create-home --shell /usr/sbin/nologin guestplayer
 COPY backend/requirements.txt backend/
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r backend/requirements.txt
+RUN groupadd --system guestplayer-db \
+    && usermod --append --groups guestplayer-db guestplayer \
+    && useradd --system --user-group --groups guestplayer-db --no-create-home --shell /usr/sbin/nologin guestplayer-admin
 COPY backend/pyproject.toml backend/
 COPY backend/app backend/app
 COPY backend/migrations backend/migrations

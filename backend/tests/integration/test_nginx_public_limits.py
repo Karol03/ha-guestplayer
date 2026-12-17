@@ -23,6 +23,11 @@ class Upstream(BaseHTTPRequestHandler):
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
             self.send_header("Connection", "Upgrade")
+        elif self.path == "/invitation":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", "script-src 'sha256-test'; frame-ancestors 'none'")
+            self.send_header("Content-Length", "0")
         else:
             self.send_response(204)
         self.end_headers()
@@ -35,7 +40,7 @@ class Upstream(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(NGINX, "requires a local Nginx binary with the real IP module")
 class TestPublicLimits(unittest.TestCase):
-    def start_proxy(self, rates=(), connections=()):
+    def start_proxy(self, rates=(), connections=(), *, allow_admin=True):
         stack = ExitStack()
         self.addCleanup(stack.close)
         directory = Path(stack.enter_context(TemporaryDirectory()))
@@ -56,7 +61,7 @@ class TestPublicLimits(unittest.TestCase):
         config = CONFIG.read_text()
         config = (config.replace("listen 8000;", f"listen 127.0.0.1:{self.guest_port};")
                   .replace("listen 8001;", f"listen 127.0.0.1:{self.admin_port};")
-                  .replace("allow 172.30.32.2;", "allow 127.0.0.1;")
+                  .replace("allow 172.30.32.2;", "allow 127.0.0.1;" if allow_admin else "deny 127.0.0.1;")
                   .replace("/etc/nginx/realip.conf", str(realip))
                   .replace("/etc/nginx/trusted_geo.conf", str(trusted))
                   .replace("/dev/stdout", str(directory / "access.log")))
@@ -90,7 +95,7 @@ class TestPublicLimits(unittest.TestCase):
         stderr.seek(0)
         self.fail(f"Nginx did not start: {stderr.read()}")
 
-    def request(self, path, *, client=None, trusted=True, admin=False, upgrade=False):
+    def request(self, path, *, client=None, trusted=True, admin=False, upgrade=False, include_headers=False):
         source = "127.0.0.2" if client and trusted else "127.0.0.1"
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.admin_port if admin else self.guest_port,
@@ -103,12 +108,36 @@ class TestPublicLimits(unittest.TestCase):
             connection.request("GET", path, headers=headers)
             response = connection.getresponse()
             status = response.status
+            response_headers = response.headers
             response.close()
             if status == 101:
                 tunnel, connection.sock = connection.sock, None
                 self.addCleanup(tunnel.close)
                 return status, tunnel
-            return status
+            return (status, response_headers) if include_headers else status
+
+    def test_security_headers_on_both_listeners_and_local_errors(self):
+        self.start_proxy(rates=("guest_read",))
+        fallback = ["default-src 'none'; frame-ancestors 'none'"]
+        for path, admin, expected_status, expected_csp in (
+            ("/invitation", False, 200, ["script-src 'sha256-test'; frame-ancestors 'none'"]),
+            ("/api/v1/session", False, 204, []),
+            ("/api/v1/session", False, 429, fallback),
+            ("/admin/", False, 404, fallback),
+            ("/api/v1/admin/health", True, 204, []),
+        ):
+            with self.subTest(path=path, expected_status=expected_status):
+                status, headers = self.request(path, admin=admin, include_headers=True)
+                self.assertEqual(status, expected_status)
+                self.assertEqual(headers.get_all("X-Content-Type-Options"), ["nosniff"])
+                self.assertEqual(headers.get_all("Content-Security-Policy", []), expected_csp)
+
+    def test_security_headers_on_ingress_denial(self):
+        self.start_proxy(allow_admin=False)
+        status, headers = self.request("/admin/", admin=True, include_headers=True)
+        self.assertEqual(status, 403)
+        self.assertEqual(headers.get_all("X-Content-Type-Options"), ["nosniff"])
+        self.assertEqual(headers.get_all("Content-Security-Policy"), ["default-src 'none'; frame-ancestors 'none'"])
 
     def test_per_ip_budget_uses_only_trusted_forwarded_addresses(self):
         self.start_proxy(rates=("guest_http_ip",))

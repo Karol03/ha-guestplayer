@@ -4,9 +4,44 @@ set -e
 cd /app
 export PYTHONPATH=/app/backend:/app
 export PYTHONUNBUFFERED=1
+umask 0007
+
+guest=(setpriv --reuid=guestplayer --regid=guestplayer --init-groups --no-new-privs)
+admin=(setpriv --reuid=guestplayer-admin --regid=guestplayer-admin --init-groups --no-new-privs)
+without_ma=(env -u GUESTPLAYER_MA_URL -u GUESTPLAYER_MA_TOKEN -u GUESTPLAYER_MA_PLAYER_ID)
+
+require_regular_file() {
+    if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+        printf 'Expected a regular file: %s\n' "$1" >&2
+        exit 1
+    fi
+}
+
+legacy_db=/data/guestplayer.sqlite3
+state_dir=/data/guestplayer
+default_db="$state_dir/guestplayer.sqlite3"
+if [ "${GUESTPLAYER_DB:-$default_db}" = "$legacy_db" ]; then
+    GUESTPLAYER_DB="$default_db"
+fi
+export GUESTPLAYER_DB="${GUESTPLAYER_DB:-$default_db}"
+
+# Previous versions granted guestplayer write access to /data itself.
+mkdir -p /data
+if [ "$GUESTPLAYER_DB" = "$default_db" ] || [ "$(stat -c %G /data)" = guestplayer ]; then
+    chmod g-w,o-w /data
+    chgrp guestplayer-db /data
+    chmod g+x /data
+fi
 
 # Home Assistant writes the add-on options to /data/options.json; export them for the backend.
 OPTIONS_FILE="${GUESTPLAYER_OPTIONS_FILE:-/data/options.json}"
+if [ "$OPTIONS_FILE" = /data/options.json ]; then
+    require_regular_file "$OPTIONS_FILE"
+    if [ -f "$OPTIONS_FILE" ]; then
+        chown root "$OPTIONS_FILE"
+        chmod go-rwx "$OPTIONS_FILE"
+    fi
+fi
 if [ -f "$OPTIONS_FILE" ]; then
     eval "$(python3 - "$OPTIONS_FILE" <<'PY'
 import json, shlex, sys
@@ -45,38 +80,76 @@ PY
 )"
 fi
 
-backend=(setpriv --reuid=guestplayer --regid=guestplayer --init-groups --no-new-privs)
-if [ "${GUESTPLAYER_DB:-/data/guestplayer.sqlite3}" = /data/guestplayer.sqlite3 ]; then
-    # SQLite needs directory write access for WAL files; the sticky bit protects root-owned options.
-    mkdir -p /data
-    chgrp guestplayer /data
-    chmod g+rwx,+t /data
-    for db_file in /data/guestplayer.sqlite3{,-wal,-shm,-journal}; do
+if [ "$GUESTPLAYER_DB" = "$default_db" ]; then
+    if [ -L "$state_dir" ]; then
+        printf 'Expected a real SQLite state directory: %s\n' "$state_dir" >&2
+        exit 1
+    fi
+    mkdir -p "$state_dir"
+    chown root:guestplayer-db "$state_dir"
+    chmod 2770 "$state_dir"
+    for db_file in "$default_db"{,-wal,-shm,-journal}; do
+        require_regular_file "$db_file"
+    done
+
+    require_regular_file "$legacy_db"
+    if [ -f "$legacy_db" ] && [ ! -e "$default_db" ]; then
+        # Move sidecars first: a restart before the final rename resumes the upgrade.
+        for suffix in -wal -shm -journal ''; do
+            source="$legacy_db$suffix"
+            target="$default_db$suffix"
+            require_regular_file "$source"
+            if [ -e "$source" ]; then
+                if [ -e "$target" ]; then
+                    printf 'Cannot move SQLite state over an existing file: %s\n' "$target" >&2
+                    exit 1
+                fi
+                mv -T -- "$source" "$target"
+            fi
+        done
+    fi
+    # SQLite derives sidecar modes from the database, so create it group-writable.
+    if [ ! -e "$default_db" ]; then
+        : > "$default_db"
+    fi
+    for db_file in "$default_db"{,-wal,-shm,-journal}; do
         if [ -e "$db_file" ]; then
-            chown --no-dereference guestplayer:guestplayer "$db_file"
+            chown guestplayer:guestplayer-db "$db_file"
+            chmod 0660 "$db_file"
         fi
     done
+else
+    # Custom paths use operator-managed directories; never change their ownership as root.
+    env -u SUPERVISOR_TOKEN "${without_ma[@]}" "${guest[@]}" bash -ec '
+        if [ ! -e "$GUESTPLAYER_DB" ]; then
+            mkdir -p -- "$(dirname -- "$GUESTPLAYER_DB")"
+            set -o noclobber
+            : > "$GUESTPLAYER_DB"
+        fi
+    '
 fi
 
+# The Supervisor token is needed only for the ingress compatibility check.
+admin_ingress_ready=0
+if "${without_ma[@]}" "${admin[@]}" python3 -m app.auth.supervisor; then
+    admin_ingress_ready=1
+fi
+unset SUPERVISOR_TOKEN
+
 # Migrate once, before either application starts; the applications only wait for the schema.
-"${backend[@]}" python3 -c "from app.core import run_migrations; run_migrations()"
+"${without_ma[@]}" "${guest[@]}" python3 -c "from app.core import run_migrations; run_migrations()"
 
 # Guest app: public player, invitations and the only Music Assistant connection.
 # --no-access-log: nginx logs requests without query strings; --ws-max-size: oversized
 # WebSocket messages are refused before they are buffered.
-"${backend[@]}" uvicorn app.guest_app:app --host 127.0.0.1 --port 9000 \
+"${guest[@]}" uvicorn app.guest_app:app --host 127.0.0.1 --port 9000 \
     --proxy-headers --forwarded-allow-ips 127.0.0.1 \
     --no-access-log --ws-max-size 16384 --limit-concurrency 320 &
 PLAYER_PID=$!
 
 # Admin app: HA ingress only; it never needs the Music Assistant credentials.
-admin_ingress_ready=0
-if "${backend[@]}" python3 -m app.auth.supervisor; then
-    admin_ingress_ready=1
-fi
-env -u GUESTPLAYER_MA_URL -u GUESTPLAYER_MA_TOKEN -u GUESTPLAYER_MA_PLAYER_ID \
-    GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" \
-    "${backend[@]}" uvicorn app.admin_app:app --host 127.0.0.1 --port 9001 &
+"${without_ma[@]}" GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" \
+    "${admin[@]}" uvicorn app.admin_app:app --host 127.0.0.1 --port 9001 &
 ADMIN_PID=$!
 
 # Open the ports only once both applications answer, so nobody gets 502 during startup.
@@ -96,7 +169,7 @@ for url in ("http://127.0.0.1:9000/api/v1/health", "http://127.0.0.1:9001/api/v1
             time.sleep(0.5)
 PY
 
-nginx -g 'daemon off;' &
+"${without_ma[@]}" nginx -g 'daemon off;' &
 NGINX_PID=$!
 
 trap 'kill "$PLAYER_PID" "$ADMIN_PID" "$NGINX_PID" 2>/dev/null || true' EXIT

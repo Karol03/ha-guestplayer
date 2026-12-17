@@ -56,7 +56,13 @@ class AdminConfig(BaseModel):
         return validate_admin_ids(values) if values is not None else None
 
 
-app = create_app("GuestPlayer Admin")
+app = create_app(
+    "GuestPlayer Admin",
+    html_csp=(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    ),
+)
 
 
 def clean_up_invitations() -> None:

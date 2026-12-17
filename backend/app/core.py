@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
-DB_PATH = Path(os.getenv("GUESTPLAYER_DB", "/data/guestplayer.sqlite3"))
+DB_PATH = Path(os.getenv("GUESTPLAYER_DB", "/data/guestplayer/guestplayer.sqlite3"))
 if not DB_PATH.parent.exists():
     DB_PATH = Path(os.getenv("GUESTPLAYER_DB", ".data/guestplayer.sqlite3"))
 
@@ -121,12 +121,12 @@ def load_ma_status() -> dict[str, Any]:
     return dict(row)
 
 
-def create_app(title: str) -> FastAPI:
-    """A FastAPI app with the shared error format and without public API docs."""
+def create_app(title: str, *, html_csp: str) -> FastAPI:
+    """A FastAPI app with shared response defaults and without public API docs."""
     app = FastAPI(title=title, version="1", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
-    async def prevent_protected_api_caching(
+    async def set_response_headers(
         request: Request, call_next: RequestResponseEndpoint,
     ) -> Response:
         response = await call_next(request)
@@ -135,6 +135,9 @@ def create_app(title: str) -> FastAPI:
             ("/api/v1/player/", "/api/v1/admin/"),
         ):
             response.headers["Cache-Control"] = "private, no-store"
+        if response.headers.get("content-type", "").partition(";")[0] == "text/html":
+            policy = "default-src 'none'; frame-ancestors 'none'" if response.status_code >= 400 else html_csp
+            response.headers.setdefault("Content-Security-Policy", policy)
         return response
 
     @app.exception_handler(HTTPException)

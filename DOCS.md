@@ -108,11 +108,18 @@ explicit JSON `[]` still permits any verified Home Assistant administrator. An e
 older version is ambiguous and is not converted to `[]` automatically.
 
 If locked out, stop the add-on and make a backup of its SQLite database (normally
-`/data/guestplayer.sqlite3`). Prefer restoring a known-good database backup. If the `configuration`
+`/data/guestplayer/guestplayer.sqlite3`, formerly `/data/guestplayer.sqlite3`). The first start
+after upgrading moves the old database and any SQLite sidecar files to the new directory.
+Prefer restoring a known-good database backup. If the `configuration`
 row with `id = 1` is present, a trusted operator can instead use an offline SQLite editor to set
 its `allowed_admin_ids` column to a JSON array of the intended Home Assistant user IDs (not display
 names). Do not use `[]` unless all verified Home Assistant administrators should have access.
 Restart the add-on after restoring the configuration.
+
+For custom Docker deployments using `GUESTPLAYER_DB`, place the database in a dedicated directory
+writable by both service accounts through the `guestplayer-db` group. Set the directory's setgid
+bit and grant the group read/write access to any existing database and sidecar files. The old
+default path `/data/guestplayer.sqlite3` is treated as an alias for the new default.
 
 ## Publishing the player through a Cloudflare Tunnel
 

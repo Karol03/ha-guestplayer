@@ -28,7 +28,9 @@ test("admin can generate an invitation and review it without token leakage", asy
 
   const token = await page.locator(".token-text").textContent();
   expect(token).toBeTruthy();
-  await expect(page.getByAltText("Invitation link QR code")).toBeVisible();
+  const qr = page.getByAltText("Invitation link QR code");
+  await expect(qr).toBeVisible();
+  await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.locator("table").last()).not.toContainText(token ?? "");
 });
 

@@ -197,7 +197,10 @@ def test_fragment_link_page_never_needs_the_token_in_the_url(make_invitation) ->
         assert page.status_code == 200
         assert "location.hash" in page.text
         assert page.headers["referrer-policy"] == "same-origin"
-        assert "script-src 'sha256-" in page.headers["content-security-policy"]
+        policies = page.headers.get_list("content-security-policy")
+        assert len(policies) == 1
+        assert "script-src 'sha256-" in policies[0]
+        assert "frame-ancestors 'none'" in policies[0]
         assert page.headers["cache-control"] == "no-store"
         assert set(page.headers["accept-ch"].split(", ")) == {
             "Sec-CH-UA-Model", "Sec-CH-UA-Platform-Version", "Sec-CH-UA-Full-Version-List",
