@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 
 def test_player_endpoints_require_a_valid_token(fake_ma, issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         for anonymous in ({}, {"Cookie": "gp_access=bad"}):
@@ -18,7 +18,7 @@ def test_player_endpoints_require_a_valid_token(fake_ma, issue_access) -> None:
 
 
 def test_state_shape_and_queue_visibility(fake_ma, issue_access) -> None:
-    plain = issue_access(["stop"])[0]
+    plain = issue_access(["playback_control"])[0]
     viewer = issue_access(["queue_visibility"])[0]
     with TestClient(app) as client:
         state = connected_state(client, plain)

@@ -15,10 +15,9 @@ from app.services.access_tokens import (
     hash_token,
     redemption_limiter,
 )
+from app.services.invitations import PRIVILEGES
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
-
-ALL_PRIVILEGES = ("stop", "forward", "volume", "queuing", "queue_visibility", "queue_operations")
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +88,7 @@ def make_invitation():
 
 @pytest.fixture
 def player_headers(issue_access):
-    return issue_access(ALL_PRIVILEGES)[0]
+    return issue_access(PRIVILEGES)[0]
 
 
 class FakeMusicAssistant:

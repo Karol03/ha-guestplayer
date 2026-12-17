@@ -25,11 +25,11 @@ def test_player_pages_and_assets_need_token(issue_access, player_dist) -> None:
 
 
 def _revocations(issue_access):
-    headers, device_id, invitation_id = issue_access(["stop"])
+    headers, device_id, invitation_id = issue_access(["playback_control"])
     yield "device", headers, "UPDATE devices SET active=0 WHERE id=?", device_id
-    headers, device_id, invitation_id = issue_access(["stop"])
+    headers, device_id, invitation_id = issue_access(["playback_control"])
     yield "invitation", headers, "UPDATE invitations SET active=0 WHERE id=?", invitation_id
-    headers, device_id, invitation_id = issue_access(["stop"])
+    headers, device_id, invitation_id = issue_access(["playback_control"])
     yield "ended", headers, "UPDATE invitations SET end_at='2000-01-01T00:00:00+00:00' WHERE id=?", invitation_id
 
 
@@ -83,7 +83,7 @@ def test_idle_socket_is_closed_without_client_message_after_revocation(issue_acc
         assert closed.value.code == 4401
 
 def test_closed_sockets_leave_the_hub(issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(guest_app.app) as client:
         with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
             socket.send_json({"type": "subscribe"})

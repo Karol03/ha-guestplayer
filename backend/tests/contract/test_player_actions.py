@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 
 def test_actions_reach_ma_only_with_privilege(fake_ma, issue_access) -> None:
-    allowed = issue_access(["stop"])[0]
+    allowed = issue_access(["playback_control"])[0]
     denied = issue_access(["volume"])[0]
     with TestClient(app) as client:
         connected_state(client, allowed)
@@ -27,7 +27,7 @@ def test_actions_reach_ma_only_with_privilege(fake_ma, issue_access) -> None:
 @pytest.mark.parametrize("origin", [None, "null", "https://music.example", "http://music.example",
                                    "http://music.example:8443/path", "http://[broken"])
 def test_actions_reject_missing_or_mismatched_origins(fake_ma, issue_access, origin) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     del headers["Origin"]
     if origin is not None:
         headers["Origin"] = origin
@@ -42,19 +42,38 @@ def test_actions_reject_missing_or_mismatched_origins(fake_ma, issue_access, ori
 
 
 def test_actions_reject_scheme_mismatch_and_untrusted_forwarded_proto(issue_access) -> None:
-    headers = {**issue_access(["stop"])[0], "Origin": "https://testserver", "X-Forwarded-Proto": "https"}
+    headers = {**issue_access(["playback_control"])[0], "Origin": "https://testserver", "X-Forwarded-Proto": "https"}
     with TestClient(app) as client:
         assert client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"}).status_code == 403
 
 
 def test_volume_and_seek_are_mapped(fake_ma, issue_access) -> None:
-    headers = issue_access(["volume", "forward"])[0]
+    headers = issue_access(["volume", "seek"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         client.post("/api/v1/player/actions", headers=headers, json={"action": "set_volume", "params": {"volume": 55}})
         client.post("/api/v1/player/actions", headers=headers, json={"action": "seek", "params": {"position_seconds": 12}})
     assert fake_ma.commands_named("players/cmd/volume_set") == [{"player_id": "p1", "volume_level": 55}]
     assert fake_ma.commands_named("player_queues/seek") == [{"queue_id": "p1", "position": 12}]
+
+
+def test_removed_actions_are_unknown_even_with_all_privileges(fake_ma, issue_access) -> None:
+    from app.services.invitations import PRIVILEGES
+
+    headers = issue_access(PRIVILEGES)[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        for action, params in [
+            ("shuffle", {"enabled": True}),
+            ("repeat", {"mode": "all"}),
+            ("play_item", {"queue_item_id": "a"}),
+        ]:
+            response = client.post("/api/v1/player/actions", headers=headers,
+                                   json={"action": action, "params": params})
+            assert response.status_code == 422
+            assert response.json()["error"]["message"] == "unknown action"
+    for command in ("shuffle", "repeat", "play_index"):
+        assert fake_ma.commands_named(f"player_queues/{command}") == []
 
 
 def test_malformed_requests_are_422(fake_ma, issue_access) -> None:
@@ -66,7 +85,7 @@ def test_malformed_requests_are_422(fake_ma, issue_access) -> None:
 
 
 def test_ma_rejection_is_reported_as_error(fake_ma, issue_access) -> None:
-    headers = issue_access(["forward"])[0]
+    headers = issue_access(["track_navigation"])[0]
     fake_ma.fail_commands.add("player_queues/next")
     with TestClient(app) as client:
         connected_state(client, headers)
@@ -77,7 +96,7 @@ def test_ma_rejection_is_reported_as_error(fake_ma, issue_access) -> None:
 def test_flooding_actions_gets_429_with_retry_after(fake_ma, issue_access) -> None:
     from app.services.ma_proxy import ACTIONS_PER_MINUTE
 
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         for _ in range(ACTIONS_PER_MINUTE):

@@ -26,14 +26,14 @@ from app.services.rate_limit import RateLimited, SlidingWindowLimiter
 logger = logging.getLogger("guestplayer.ma_proxy")
 
 ACTION_PRIVILEGES = {
-    "play": "stop", "pause": "stop", "stop": "stop", "shuffle": "stop", "repeat": "stop",
-    "next": "forward", "previous": "forward", "seek": "forward", "play_item": "forward",
-    "set_volume": "volume", "mute": "volume",
-    "search": "queuing", "add_to_queue": "queuing",
-    "get_queue": "queue_visibility",
-    "remove_item": "queue_operations", "clear_queue": "queue_operations", "move_item": "queue_operations",
+    "play": "playback_control", "pause": "playback_control", "stop": "playback_control",
+    "mute": "playback_control",
+    "next": "track_navigation", "previous": "track_navigation",
+    "seek": "seek", "set_volume": "volume",
+    "add_to_queue": "queue_add",
+    "move_item": "queue_edit", "remove_item": "queue_clear", "clear_queue": "queue_clear",
 }
-PLAYER_ACTIONS = tuple(name for name in ACTION_PRIVILEGES if name not in ("search", "get_queue"))
+PLAYER_ACTIONS = tuple(ACTION_PRIVILEGES)
 QUEUE_LIMIT = 200
 SEARCH_LIMIT = 10
 # Per device: Music Assistant searches hit external providers, so they are limited harder.
@@ -88,10 +88,10 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
         value = params.get(key)
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise InvalidParams(f"{key} must be a number")
-        if not math.isfinite(value):
-            raise InvalidParams(f"{key} must be finite")
         if value < low or (high is not None and value > high):
             raise InvalidParams(f"{key} is out of range")
+        if not math.isfinite(value):
+            raise InvalidParams(f"{key} must be finite")
         return float(value)
 
     def text(key: str, limit: int = 512) -> str:
@@ -103,22 +103,15 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
     if action == "seek":
         return {"position_seconds": number("position_seconds", 0)}
     if action == "set_volume":
-        return {"volume": number("volume", 0, 100)}
+        volume = number("volume", 1, 70)
+        if not volume.is_integer():
+            raise InvalidParams("volume must be a whole number")
+        return {"volume": int(volume)}
     if action == "mute":
         muted = params.get("muted", True)
         if not isinstance(muted, bool):
             raise InvalidParams("muted must be a boolean")
         return {"muted": muted}
-    if action == "shuffle":
-        enabled = params.get("enabled")
-        if not isinstance(enabled, bool):
-            raise InvalidParams("enabled must be a boolean")
-        return {"enabled": enabled}
-    if action == "repeat":
-        repeat_mode = params.get("mode")
-        if repeat_mode not in ("off", "one", "all"):
-            raise InvalidParams("mode must be off, one or all")
-        return {"mode": repeat_mode}
     if action == "add_to_queue":
         mode = params.get("mode", "end")
         if mode not in ("next", "end"):
@@ -127,12 +120,10 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
         if not is_library_uri(uri):
             raise InvalidParams("uri must reference a Music Assistant media item")
         return {"uri": uri, "mode": mode}
-    if action in ("remove_item", "play_item"):
+    if action == "remove_item":
         return {"queue_item_id": text("queue_item_id")}
     if action == "move_item":
         return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0))}
-    if action == "search":
-        return {"q": text("q", 200)}
     return {}
 
 
@@ -399,7 +390,7 @@ class MusicAssistantProxy:
 
     async def search(self, device: dict[str, Any] | None, query: str) -> dict[str, list]:
         empty: dict[str, list] = {"tracks": [], "albums": [], "playlists": []}
-        if self.status != STATUS_CONNECTED or not has_privilege(device, "queuing") or not query.strip():
+        if self.status != STATUS_CONNECTED or not has_privilege(device, "search") or not query.strip():
             return empty
         self.search_limiter.check(device["device_id"])  # raises RateLimited
         try:
@@ -469,12 +460,8 @@ class MusicAssistantProxy:
             return MA_COMMANDS["clear" if action == "clear_queue" else action], queue
         if action == "seek":
             return MA_COMMANDS["seek"], {**queue, "position": int(params["position_seconds"])}
-        if action == "shuffle":
-            return MA_COMMANDS["shuffle"], {**queue, "shuffle_enabled": params["enabled"]}
-        if action == "repeat":
-            return MA_COMMANDS["repeat"], {**queue, "repeat_mode": params["mode"]}
         if action == "set_volume":
-            return MA_COMMANDS["set_volume"], {"player_id": player_id, "volume_level": int(params["volume"])}
+            return MA_COMMANDS["set_volume"], {"player_id": player_id, "volume_level": params["volume"]}
         if action == "mute":
             return MA_COMMANDS["mute"], {"player_id": player_id, "muted": params["muted"]}
         if action == "add_to_queue":
@@ -482,8 +469,6 @@ class MusicAssistantProxy:
             return MA_COMMANDS["play_media"], {**queue, "media": params["uri"], "option": option}
         if action == "remove_item":
             return MA_COMMANDS["delete_item"], {**queue, "item_id_or_index": params["queue_item_id"]}
-        if action == "play_item":
-            return MA_COMMANDS["play_index"], {**queue, "index": params["queue_item_id"]}
         current = next((i for i, item in enumerate(self.queue_items)
                         if str(item.get("queue_item_id")) == params["queue_item_id"]), None)
         if current is None:

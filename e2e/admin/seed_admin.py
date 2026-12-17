@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.abspath("backend"))
 
 from app import core as main
 from app.services.access_tokens import hash_token
+from app.services.invitations import PRIVILEGES
 
 main.run_migrations()
 with main.connect() as db:
@@ -35,9 +36,9 @@ with main.connect() as db:
         ("e2e-active", "volume"),
     )
     privilege_sets = {
-        "e2e-full": ("stop", "forward", "volume", "queuing", "queue_visibility", "queue_operations"),
-        "e2e-noqueuing": ("stop", "forward", "volume", "queue_visibility"),
-        "e2e-noqueuevis": ("stop", "forward", "volume", "queuing"),
+        "e2e-full": PRIVILEGES,
+        "e2e-noqueuing": ("playback_control", "track_navigation", "volume", "queue_visibility"),
+        "e2e-noqueuevis": ("playback_control", "track_navigation", "volume", "search", "queue_add"),
     }
     for invitation_id, privileges in privilege_sets.items():
         db.execute(

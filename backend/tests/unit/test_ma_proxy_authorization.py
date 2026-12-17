@@ -1,8 +1,8 @@
 import asyncio
 
 import pytest
+from app.services.invitations import PRIVILEGES
 from app.services.ma_proxy import (
-    ACTION_PRIVILEGES,
     ACTIONS_PER_MINUTE,
     SEARCHES_PER_MINUTE,
     InvalidParams,
@@ -14,9 +14,8 @@ from app.services.music_assistant import STATUS_CONNECTED, STATUS_UNAVAILABLE, S
 
 VALID_PARAMS = {
     "seek": {"position_seconds": 3}, "set_volume": {"volume": 40}, "mute": {"muted": True},
-    "add_to_queue": {"uri": "library://track/1", "mode": "end"}, "remove_item": {"queue_item_id": "a"}, "play_item": {"queue_item_id": "a"},
-    "move_item": {"queue_item_id": "a", "new_position": 1}, "search": {"q": "x"},
-    "shuffle": {"enabled": True}, "repeat": {"mode": "all"},
+    "add_to_queue": {"uri": "library://track/1", "mode": "end"}, "remove_item": {"queue_item_id": "a"},
+    "move_item": {"queue_item_id": "a", "new_position": 1},
 }
 
 
@@ -44,11 +43,15 @@ def device(*privileges: str) -> dict:
     return {"device_id": "d", "privileges": list(privileges)}
 
 
-@pytest.mark.parametrize("action", [a for a in ACTION_PRIVILEGES if a != "get_queue"])
-def test_action_needs_exactly_its_privilege(action) -> None:
+@pytest.mark.parametrize(("action", "required"), [
+    ("play", "playback_control"), ("pause", "playback_control"), ("stop", "playback_control"),
+    ("mute", "playback_control"), ("next", "track_navigation"), ("previous", "track_navigation"),
+    ("seek", "seek"), ("set_volume", "volume"), ("add_to_queue", "queue_add"),
+    ("move_item", "queue_edit"), ("remove_item", "queue_clear"), ("clear_queue", "queue_clear"),
+])
+def test_action_needs_exactly_its_privilege(action, required) -> None:
     params = VALID_PARAMS.get(action, {})
-    required = ACTION_PRIVILEGES[action]
-    others = [p for p in set(ACTION_PRIVILEGES.values()) if p != required]
+    others = [p for p in PRIVILEGES if p != required]
     for denied in (None, device(), device(*others)):
         proxy, stub = make_proxy()
         result = asyncio.run(proxy.perform(denied, action, params))
@@ -57,25 +60,25 @@ def test_action_needs_exactly_its_privilege(action) -> None:
     proxy, stub = make_proxy()
     if action == "add_to_queue":
         proxy.offer("d", [params["uri"]])
-    if action == "search":
-        asyncio.run(proxy.search(device(required), "x"))
-    else:
-        assert asyncio.run(proxy.perform(device(required), action, params)).applied is True
+    assert asyncio.run(proxy.perform(device(required), action, params)).applied is True
     assert len(stub.calls) == 1
 
 
 def test_unavailable_for_authorized_and_silent_when_unconfigured() -> None:
     proxy, stub = make_proxy(STATUS_UNAVAILABLE)
-    result = asyncio.run(proxy.perform(device("stop"), "pause", {}))
+    result = asyncio.run(proxy.perform(device("playback_control"), "pause", {}))
     assert (result.applied, result.status) == (False, "unavailable")
     proxy, stub = make_proxy(STATUS_UNCONFIGURED)
-    result = asyncio.run(proxy.perform(device("stop"), "pause", {}))
+    result = asyncio.run(proxy.perform(device("playback_control"), "pause", {}))
     assert (result.applied, result.status) == (False, "ok")
     assert stub.calls == []
 
 
 @pytest.mark.parametrize(("action", "params"), [
-    ("set_volume", {"volume": 101}), ("set_volume", {"volume": "loud"}), ("seek", {"position_seconds": -1}),
+    ("set_volume", {"volume": 0}), ("set_volume", {"volume": 71}),
+    ("set_volume", {"volume": 10**400}),
+    ("set_volume", {"volume": 35.5}), ("set_volume", {"volume": True}),
+    ("set_volume", {"volume": "loud"}), ("seek", {"position_seconds": -1}),
     ("add_to_queue", {"uri": "", "mode": "end"}), ("add_to_queue", {"uri": "x", "mode": "later"}),
     ("add_to_queue", {"uri": "http://evil.example/stream.mp3", "mode": "end"}),
     ("add_to_queue", {"uri": "file:///etc/passwd", "mode": "end"}),
@@ -83,26 +86,32 @@ def test_unavailable_for_authorized_and_silent_when_unconfigured() -> None:
     ("add_to_queue", {"uri": "builtin://track/http://192.168.1.1/admin", "mode": "end"}),
     ("add_to_queue", {"uri": "url://track/http://192.168.1.1/admin", "mode": "end"}),
     ("move_item", {"queue_item_id": "a"}), ("nope", {}),
-    ("shuffle", {"enabled": "yes"}), ("repeat", {"mode": "sometimes"}),
 ])
 def test_malformed_params_are_rejected(action, params) -> None:
     with pytest.raises(InvalidParams):
         validate_params(action, params)
 
 
+@pytest.mark.parametrize("volume", [1, 2, 69, 70])
+def test_volume_accepts_whole_steps_including_endpoints(volume) -> None:
+    proxy, stub = make_proxy()
+    assert asyncio.run(proxy.perform(device("volume"), "set_volume", {"volume": volume})).applied
+    assert stub.calls == [("players/cmd/volume_set", {"player_id": "p1", "volume_level": volume})]
+
+
 def test_queue_is_hidden_without_visibility() -> None:
     proxy, _ = make_proxy()
-    assert proxy.get_queue(device("stop")) == {"items": []}
+    assert proxy.get_queue(device("queue_edit", "queue_clear")) == {"items": []}
     assert len(proxy.get_queue(device("queue_visibility"))["items"]) == 2
-    assert proxy.state_view(device("stop"))["queue"] == []
+    assert proxy.state_view(device("queue_edit", "queue_clear"))["queue"] == []
     assert proxy.state_view(None)["player"] is None
 
 
 def test_action_outcomes_are_logged_without_secrets(caplog) -> None:
     caplog.set_level("INFO", logger="guestplayer.ma_proxy")
     proxy, _ = make_proxy()
-    asyncio.run(proxy.perform(device("stop"), "shuffle", {"enabled": True}))
-    assert "action shuffle applied" in caplog.text
+    asyncio.run(proxy.perform(device("playback_control"), "pause", {}))
+    assert "action pause applied" in caplog.text
     assert "token" not in caplog.text.lower()
 
 
@@ -125,12 +134,12 @@ def test_add_to_queue_accepts_only_uris_search_offered_to_the_same_device() -> N
     proxy, stub = make_proxy()
     params = {"uri": "library://track/1", "mode": "end"}
     with pytest.raises(InvalidParams):
-        asyncio.run(proxy.perform(device("queuing"), "add_to_queue", params))
+        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
     proxy.offer("other-device", ["library://track/1"])
     with pytest.raises(InvalidParams):
-        asyncio.run(proxy.perform(device("queuing"), "add_to_queue", params))
+        asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params))
     proxy.offer("d", ["library://track/1", "builtin://track/http://evil/x"])
-    assert asyncio.run(proxy.perform(device("queuing"), "add_to_queue", params)).applied is True
+    assert asyncio.run(proxy.perform(device("queue_add"), "add_to_queue", params)).applied is True
     assert not proxy.was_offered("d", "builtin://track/http://evil/x")
     assert len(stub.calls) == 1
 
@@ -138,23 +147,23 @@ def test_add_to_queue_accepts_only_uris_search_offered_to_the_same_device() -> N
 def test_actions_and_searches_are_limited_per_device() -> None:
     proxy, _ = make_proxy()
     for _ in range(ACTIONS_PER_MINUTE):
-        assert asyncio.run(proxy.perform(device("stop"), "pause", {})).applied is True
+        assert asyncio.run(proxy.perform(device("playback_control"), "pause", {})).applied is True
     with pytest.raises(RateLimited) as limited:
-        asyncio.run(proxy.perform(device("stop"), "pause", {}))
+        asyncio.run(proxy.perform(device("playback_control"), "pause", {}))
     assert limited.value.retry_after >= 1
-    other = {"device_id": "other", "privileges": ["stop"]}
+    other = {"device_id": "other", "privileges": ["playback_control"]}
     assert asyncio.run(proxy.perform(other, "pause", {})).applied is True
     for _ in range(SEARCHES_PER_MINUTE):
-        asyncio.run(proxy.search(device("queuing"), "x"))
+        asyncio.run(proxy.search(device("search"), "x"))
     with pytest.raises(RateLimited):
-        asyncio.run(proxy.search(device("queuing"), "x"))
+        asyncio.run(proxy.search(device("search"), "x"))
 
 
 def test_denied_actions_do_not_use_up_the_limit() -> None:
     proxy, _ = make_proxy()
     for _ in range(ACTIONS_PER_MINUTE + 5):
         assert asyncio.run(proxy.perform(device("volume"), "pause", {})).applied is False
-    assert asyncio.run(proxy.perform(device("stop"), "pause", {})).applied is True
+    assert asyncio.run(proxy.perform(device("playback_control"), "pause", {})).applied is True
 
 
 def test_resync_logs_player_ids_when_ma_player_id_is_missing_or_wrong(caplog) -> None:

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 
 def test_queue_and_search_are_empty_when_denied(fake_ma, issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["queue_add", "queue_edit", "queue_clear"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         assert client.get("/api/v1/player/queue", headers=headers).json() == {"items": []}
@@ -15,7 +15,7 @@ def test_queue_and_search_are_empty_when_denied(fake_ma, issue_access) -> None:
 
 
 def test_queue_search_and_operations(fake_ma, issue_access) -> None:
-    headers = issue_access(["queuing", "queue_visibility", "queue_operations"])[0]
+    headers = issue_access(["search", "queue_add", "queue_visibility", "queue_edit", "queue_clear"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         assert len(client.get("/api/v1/player/queue", headers=headers).json()["items"]) == 2

@@ -30,15 +30,12 @@ MA_COMMANDS = {
     "next": "player_queues/next",
     "previous": "player_queues/previous",
     "seek": "player_queues/seek",
-    "play_index": "player_queues/play_index",
     "play_media": "player_queues/play_media",
     "delete_item": "player_queues/delete_item",
     "clear": "player_queues/clear",
     "move_item": "player_queues/move_item",
     "set_volume": "players/cmd/volume_set",
     "mute": "players/cmd/volume_mute",
-    "shuffle": "player_queues/shuffle",
-    "repeat": "player_queues/repeat",
     "search": "music/search",
 }
 

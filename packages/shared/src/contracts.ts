@@ -14,12 +14,15 @@ export interface PlaybackSnapshot { revision: number; state: PlaybackState; }
 export interface ApiError { detail: string | { message: string; current?: PlaybackSnapshot }; }
 
 export type InvitationPrivilege =
-  | "stop"
-  | "forward"
+  | "playback_control"
+  | "track_navigation"
+  | "seek"
   | "volume"
-  | "queuing"
+  | "search"
+  | "queue_add"
   | "queue_visibility"
-  | "queue_operations";
+  | "queue_edit"
+  | "queue_clear";
 
 export interface AdminDevice {
   id: string;

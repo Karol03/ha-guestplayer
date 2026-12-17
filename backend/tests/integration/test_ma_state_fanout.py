@@ -14,7 +14,7 @@ def receive_until(socket, predicate, limit: int = 20):
 
 
 def test_ma_changes_fan_out_to_all_clients_with_per_client_privileges(fake_ma, issue_access) -> None:
-    plain = issue_access(["stop"])[0]
+    plain = issue_access(["playback_control"])[0]
     viewer = issue_access(["queue_visibility"])[0]
     with TestClient(app) as client:
         connected_state(client, plain)
@@ -39,7 +39,7 @@ def test_ma_changes_fan_out_to_all_clients_with_per_client_privileges(fake_ma, i
 
 
 def test_websocket_actions_reply_with_results(fake_ma, issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
@@ -60,7 +60,7 @@ def test_websocket_actions_reply_with_results(fake_ma, issue_access) -> None:
 
 
 def test_malformed_websocket_message_closes_the_socket(fake_ma, issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client, client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
         socket.send_text("not json")
         with pytest.raises(WebSocketDisconnect) as closed:

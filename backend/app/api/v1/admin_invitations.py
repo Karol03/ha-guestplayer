@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import sqlite3
 from datetime import UTC, datetime
-from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +12,7 @@ from app.auth.admin import admin_access
 from app.core import connect
 from app.services.invitations import (
     PRIVILEGES,
+    Privilege,
     create_invitation,
     deactivate_device,
     deactivate_invitation,
@@ -21,14 +21,6 @@ from app.services.invitations import (
 )
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin-invitations"])
-Privilege = Literal[
-    "stop",
-    "forward",
-    "volume",
-    "queuing",
-    "queue_visibility",
-    "queue_operations",
-]
 
 
 class InvitationCreateRequest(BaseModel):

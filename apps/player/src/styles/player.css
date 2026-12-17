@@ -13,7 +13,7 @@
 .progress { display: flex; align-items: center; gap: .5rem; font-variant-numeric: tabular-nums; }
 .progress progress { flex: 1; min-width: 0; }
 .progress input { flex: 1; min-width: 0; }
-.controls { display: flex; gap: .5rem; }
+.controls { display: flex; flex-wrap: wrap; gap: .5rem; }
 .controls button { flex: 1; font-weight: 600; }
 .volume { display: flex; flex-direction: column; }
 .banner { margin: 0; padding: .6rem .75rem; border-radius: .5rem; background: var(--banner); color: var(--banner-fg); }

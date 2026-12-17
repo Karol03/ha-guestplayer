@@ -56,10 +56,12 @@ export function PlayerPage() {
     {session === "loading" && <p role="status">Loading player...</p>}
     {!socketUp && session === "ok" && <p role="status" className="banner">You're offline. Reconnecting...</p>}
     {error && <p role="alert" className="banner">{error}</p>}
-    <NowPlaying state={ma} canSeek={can(privileges, "forward")} disabled={disabled}
+    <NowPlaying state={ma} canSeek={can(privileges, "seek")} disabled={disabled}
       onSeek={position => onAction("seek", { position_seconds: position })} />
     <PlaybackControls privileges={privileges} player={ma?.player ?? null} disabled={disabled} onAction={onAction} />
-    {can(privileges, "queuing") && <SearchAdd disabled={disabled} onAction={onAction} />}
-    {can(privileges, "queue_visibility") && <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />}
+    {can(privileges, "search") && <SearchAdd canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
+    {can(privileges, "queue_visibility")
+      ? <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />
+      : can(privileges, "queue_clear") && <button disabled={disabled} onClick={() => onAction("clear_queue")}>Clear queue</button>}
   </main>;
 }

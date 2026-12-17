@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 
 def test_queue_journey(fake_ma, issue_access) -> None:
-    headers = issue_access(["queuing", "queue_visibility", "queue_operations", "stop"])[0]
+    headers = issue_access(["search", "queue_add", "queue_visibility", "queue_clear"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         track = client.get("/api/v1/player/search?q=found", headers=headers).json()["tracks"][0]

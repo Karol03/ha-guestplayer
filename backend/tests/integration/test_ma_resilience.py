@@ -10,7 +10,7 @@ def status(client, headers) -> str:
 
 
 def test_outage_and_recovery_without_backend_restart(fake_ma, issue_access) -> None:
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:
         connected_state(client, headers)
         fake_ma.outage()
@@ -28,7 +28,7 @@ def test_outage_and_recovery_without_backend_restart(fake_ma, issue_access) -> N
 def test_unconfigured_behaves_as_denied(monkeypatch, issue_access) -> None:
     monkeypatch.setenv("GUESTPLAYER_MA_URL", "")
     monkeypatch.setenv("GUESTPLAYER_MA_TOKEN", "")
-    headers = issue_access(["stop", "queue_visibility", "queuing"])[0]
+    headers = issue_access(["playback_control", "queue_visibility", "search"])[0]
     with TestClient(app) as client:
         assert status(client, headers) == "unconfigured"
         body = client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"}).json()
@@ -46,7 +46,7 @@ def test_unconfigured_behaves_as_denied(monkeypatch, issue_access) -> None:
 
 def test_wrong_token_reports_auth_failed(fake_ma, issue_access, monkeypatch) -> None:
     monkeypatch.setenv("GUESTPLAYER_MA_TOKEN", "bad-token")
-    headers = issue_access(["stop"])[0]
+    headers = issue_access(["playback_control"])[0]
     with TestClient(app) as client:
         wait_until(lambda: status(client, headers) == "auth_failed")
         assert "bad-token" not in client.get("/api/v1/player/state", headers=headers).text

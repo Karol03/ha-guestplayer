@@ -56,6 +56,10 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
     _authorized_database(tmp_path, monkeypatch)
     start = datetime.now(UTC) + timedelta(seconds=1)
     end = start + timedelta(days=1)
+    privileges = [
+        "playback_control", "track_navigation", "seek", "volume", "search", "queue_add",
+        "queue_visibility", "queue_edit", "queue_clear",
+    ]
     with TestClient(admin_app.app) as client:
         response = client.post(
             "/api/v1/admin/invitations",
@@ -64,16 +68,29 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
                 "start_at": start.isoformat(),
                 "end_at": end.isoformat(),
                 "usage_limit": 16,
-                "privileges": ["volume", "queue_visibility"],
+                "privileges": privileges,
             },
         )
         assert response.status_code == 200
         body = response.json()
         assert len(body["token"]) == 88
-        assert set(body["invitation"]["privileges"]) == {"volume", "queue_visibility"}
+        assert body["invitation"]["privileges"] == sorted(privileges)
         listed = client.get("/api/v1/admin/invitations", headers=_headers())
         assert listed.status_code == 200
         assert "token" not in listed.json()["items"][0]
+        assert listed.json()["items"][0]["privileges"] == sorted(privileges)
+
+        legacy = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": start.isoformat(),
+                "end_at": end.isoformat(),
+                "usage_limit": 1,
+                "privileges": ["stop"],
+            },
+        )
+        assert legacy.status_code == 422
 
         invalid = client.post(
             "/api/v1/admin/invitations",

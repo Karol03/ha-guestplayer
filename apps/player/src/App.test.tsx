@@ -21,7 +21,7 @@ const maState = {
   track: { title: "Song", artist: "Artist", album: null, duration: 100, position_seconds: 5 },
   queue: [{ queue_item_id: "a", position: 0, title: "One", artist: null }],
 };
-const ALL = ["stop", "forward", "volume", "queuing", "queue_visibility", "queue_operations"];
+const ALL = ["playback_control", "track_navigation", "seek", "volume", "search", "queue_add", "queue_visibility", "queue_edit", "queue_clear"];
 
 function stubApi(privileges: string[], state: unknown = maState) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -63,7 +63,7 @@ test("shows a cover placeholder when a track is playing", async () => {
 });
 
 test("shows an empty state without a track and Play when idle", async () => {
-  stubApi(["stop"], { ...maState, track: null, player: { ...maState.player, state: "idle" } });
+  stubApi(["playback_control"], { ...maState, track: null, player: { ...maState.player, state: "idle" } });
   render(<App />);
   await connect();
   expect(await screen.findByText(/Nothing playing/)).toHaveTextContent("search");
@@ -71,7 +71,7 @@ test("shows an empty state without a track and Play when idle", async () => {
 });
 
 test("privileges gate controls, volume, search and queue", async () => {
-  stubApi(["stop", "queue_visibility"]);
+  const fetchMock = stubApi(["playback_control", "queue_visibility"]);
   render(<App />);
   await connect();
   const controls = await screen.findByLabelText("Playback controls");
@@ -82,16 +82,24 @@ test("privileges gate controls, volume, search and queue", async () => {
   expect(screen.queryByLabelText("Add to queue")).not.toBeInTheDocument();
   expect(await screen.findByLabelText("Queue")).toHaveTextContent("One");
   expect(screen.queryByRole("button", { name: "Clear queue" })).not.toBeInTheDocument();
+  fireEvent.click(within(controls).getByRole("button", { name: "Mute" }));
+  await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "mute", params: { muted: true } }));
 });
 
-test("forward and volume privileges show previous/next and volume", async () => {
-  stubApi(["forward", "volume", "queuing"]);
+test("track navigation does not grant seeking or muting, and volume uses whole steps", async () => {
+  const fetchMock = stubApi(["track_navigation", "volume"]);
   render(<App />);
   await connect();
   const controls = await screen.findByLabelText("Playback controls");
   expect(within(controls).getByRole("button", { name: "Next" })).toBeInTheDocument();
-  expect(screen.getByLabelText("Player volume")).toBeInTheDocument();
-  expect(screen.getByLabelText("Add to queue")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Seek")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Mute" })).not.toBeInTheDocument();
+  const slider = screen.getByLabelText("Player volume");
+  expect(slider).toHaveAttribute("min", "1");
+  expect(slider).toHaveAttribute("max", "70");
+  expect(slider).toHaveAttribute("step", "1");
+  fireEvent.change(slider, { target: { value: "31" } });
+  await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "set_volume", params: { volume: 31 } }));
   expect(screen.queryByLabelText("Queue")).not.toBeInTheDocument();
 });
 
@@ -124,20 +132,34 @@ test("a failed action shows a friendly error", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
 });
 
-test("search adds results to the queue and queue tracks can be started", async () => {
-  const fetchMock = stubApi(ALL);
+test.each([true, false])("search results respect queue_add=%s", async canAdd => {
+  const fetchMock = stubApi(canAdd ? ["search", "queue_add"] : ["search"]);
   const base = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url.includes("/player/search")
     ? new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found", artist: null }], albums: [], playlists: [] }))
     : base(url, init));
   render(<App />);
   await connect();
-  fireEvent.change(await screen.findByLabelText("Find music to queue"), { target: { value: "x" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: /Find music/ }), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Play next" }));
-  await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "add_to_queue", params: { uri: "lib://t/1", mode: "next" } }));
-  fireEvent.click(within(screen.getByLabelText("Queue")).getByRole("button", { name: "Play" }));
-  await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "play_item", params: { queue_item_id: "a" } }));
+  await screen.findByText("Found");
+  if (canAdd) {
+    fireEvent.click(screen.getByRole("button", { name: "Play next" }));
+    await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "add_to_queue", params: { uri: "lib://t/1", mode: "next" } }));
+  } else {
+    expect(screen.queryByRole("button", { name: /^(Add|Play next)$/ })).not.toBeInTheDocument();
+  }
+});
+
+test.each(["queue_edit", "queue_clear"])("queue controls respect %s", async privilege => {
+  stubApi(["queue_visibility", "track_navigation", privilege]);
+  render(<App />);
+  await connect();
+  const queue = within(await screen.findByLabelText("Queue"));
+  const allowed = privilege === "queue_edit" ? ["Up", "Down"] : ["Remove", "Clear queue"];
+  const denied = privilege === "queue_edit" ? ["Remove", "Clear queue"] : ["Up", "Down"];
+  for (const name of allowed) expect(queue.getByRole("button", { name })).toBeInTheDocument();
+  for (const name of [...denied, "Play"]) expect(queue.queryByRole("button", { name })).not.toBeInTheDocument();
 });
 
 test("a failed search shows an error", async () => {
@@ -159,7 +181,7 @@ test("shows the no-session state when the session cannot be loaded", async () =>
 });
 
 test("shows a playback unavailable state", async () => {
-  stubApi(["stop"], { ...maState, connection: { status: "unavailable", last_synced_at: null }, player: null, track: null });
+  stubApi(["playback_control"], { ...maState, connection: { status: "unavailable", last_synced_at: null }, player: null, track: null });
   render(<App />);
   expect(await screen.findByText(/Playback unavailable/)).toBeInTheDocument();
 });

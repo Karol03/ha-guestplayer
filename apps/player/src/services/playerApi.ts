@@ -1,6 +1,7 @@
+import type { InvitationPrivilege } from "@guestplayer/shared";
 import { apiClient } from "./apiClient";
 
-export type Privilege = "stop" | "forward" | "volume" | "queuing" | "queue_visibility" | "queue_operations";
+export type Privilege = InvitationPrivilege;
 export type ConnectionStatus = "unconfigured" | "connecting" | "connected" | "unavailable" | "auth_failed";
 export interface QueueItem { queue_item_id: string; position: number; title: string | null; artist: string | null }
 export interface SearchItem { uri: string; title: string | null; artist: string | null }

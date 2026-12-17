@@ -8,12 +8,15 @@ import type {
 import { buildInvitationUrl } from "../services/invitationUrl";
 
 const privileges: Array<{ value: InvitationPrivilege; label: string }> = [
-  { value: "stop", label: "Stop" },
-  { value: "forward", label: "Forward" },
+  { value: "playback_control", label: "Playback control" },
+  { value: "track_navigation", label: "Track navigation" },
+  { value: "seek", label: "Seek" },
   { value: "volume", label: "Volume" },
-  { value: "queuing", label: "Queuing" },
+  { value: "search", label: "Search" },
+  { value: "queue_add", label: "Add to queue" },
   { value: "queue_visibility", label: "Queue visibility" },
-  { value: "queue_operations", label: "Queue operations" },
+  { value: "queue_edit", label: "Reorder queue" },
+  { value: "queue_clear", label: "Remove items and clear queue" },
 ];
 
 function localInputValue(date: Date): string {

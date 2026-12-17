@@ -18,9 +18,15 @@ Playback is proxied to [Music Assistant](https://music-assistant.io/) over its W
 | `ma_player_id` | Player guests control; empty means the first available player |
 
 If either option is empty the connection status is `unconfigured` and all player actions are no-ops.
-Guest privileges: `stop` (play/pause), `forward` (previous/next/seek), `volume`, `queuing` (search and
-add to queue), `queue_visibility`, `queue_operations` (remove/clear/reorder). Requests without the
-required privilege are no-ops (`applied: false`) and never reach Music Assistant.
+Guest privileges: `playback_control` (play/pause/stop/mute), `track_navigation` (previous/next),
+`seek`, `volume` (whole numbers from 1 to 70), `search`, `queue_add`, `queue_visibility`,
+`queue_edit` (reorder), and `queue_clear` (remove items or clear the queue). Adding an item
+requires a recent search result from the same device. Requests without the required privilege
+are no-ops (`applied: false`) and never reach Music Assistant. Guests cannot shuffle, repeat,
+or start a specific queue item directly.
+
+Existing invitations and devices keep their mapped grants after upgrading. Mute is now included
+in the former `stop` grant (`playback_control`), not in `volume`.
 
 ## Guest access
 

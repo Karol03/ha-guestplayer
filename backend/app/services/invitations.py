@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -12,14 +12,18 @@ from app.services.access_tokens import hash_token
 
 START_GRACE = timedelta(minutes=2)
 
-PRIVILEGES = (
-    "stop",
-    "forward",
+Privilege = Literal[
+    "playback_control",
+    "track_navigation",
+    "seek",
     "volume",
-    "queuing",
+    "search",
+    "queue_add",
     "queue_visibility",
-    "queue_operations",
-)
+    "queue_edit",
+    "queue_clear",
+]
+PRIVILEGES = get_args(Privilege)
 
 
 def _utc(value: datetime) -> datetime:
