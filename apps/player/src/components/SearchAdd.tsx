@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { searchMusic } from "../services/playerApi";
 import type { SearchItem } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
@@ -14,13 +14,36 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchItem[]>([]);
   const [error, setError] = useState("");
-  const search = () => searchMusic(query)
-    .then(found => { setError(""); setResults([...found.tracks, ...found.albums, ...found.playlists]); })
-    .catch(() => { setResults([]); setError("Search failed. Please try again."); });
+
+  useEffect(() => {
+    const term = query.trim();
+    if (!term || disabled) return;
+
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchMusic(term).then(found => {
+        if (!active) return;
+        setError("");
+        setResults([...found.tracks, ...found.albums, ...found.playlists]);
+      }).catch(() => {
+        if (!active) return;
+        setResults([]);
+        setError("Search failed. Please try again.");
+      });
+    }, 2000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, disabled]);
+
   return <section aria-label={canAdd ? "Add to queue" : "Search music"}>
-    <form role="search" className="search-row" onSubmit={event => { event.preventDefault(); void search(); }}>
-      <input type="search" aria-label={canAdd ? "Find music to queue" : "Find music"} value={query} onChange={event => setQuery(event.target.value)} placeholder="Title or artist" />
-      <button type="submit" disabled={disabled}>Search</button>
+    <form role="search" className="search-row" onSubmit={event => event.preventDefault()}>
+      <input type="search" aria-label={canAdd ? "Find music to queue" : "Find music"} value={query} onChange={event => {
+        setQuery(event.target.value);
+        setResults([]);
+        setError("");
+      }} placeholder="Title or artist" />
     </form>
     {error && <p role="alert" className="notice">{error}</p>}
     {results.length > 0 && <SongList label="Search results">{results.map(item => <li className="song" key={item.uri}>

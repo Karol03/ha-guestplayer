@@ -13,7 +13,7 @@ class FakeSocket {
 const connect = () => act(() => sockets.at(-1)!.onopen?.());
 
 beforeEach(() => { sockets.length = 0; vi.stubGlobal("WebSocket", FakeSocket); });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const maState = {
   connection: { status: "connected", last_synced_at: null },
@@ -212,6 +212,37 @@ test("a failed action shows a friendly error", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
 });
 
+test("search waits two seconds after the last edit and ignores a cleared query", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  let resolveSearch!: (response: Response) => void;
+  const pendingSearch = new Promise<Response>(resolve => { resolveSearch = resolve; });
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? pendingSearch : base(url, init));
+  const searches = () => fetchMock.mock.calls.map(([url]) => url).filter(url => url.includes("/player/search"));
+
+  render(<App />);
+  await connect();
+  const input = await screen.findByRole("searchbox", { name: "Find music" });
+  expect(screen.queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
+
+  vi.useFakeTimers();
+  fireEvent.change(input, { target: { value: "po" } });
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  fireEvent.change(input, { target: { value: "portishead" } });
+  await act(() => vi.advanceTimersByTimeAsync(1999));
+  expect(searches()).toEqual([]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(searches()).toEqual(["/api/v1/player/search?q=portishead"]);
+
+  fireEvent.change(input, { target: { value: "" } });
+  await act(async () => {
+    resolveSearch(new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [] })));
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(searches()).toHaveLength(1);
+  expect(screen.queryByText("Found")).not.toBeInTheDocument();
+});
+
 test.each([true, false])("search results respect queue_add=%s", async canAdd => {
   const fetchMock = stubApi(canAdd ? ["search", "queue_add"] : ["search"]);
   const base = fetchMock.getMockImplementation()!;
@@ -220,9 +251,12 @@ test.each([true, false])("search results respect queue_add=%s", async canAdd => 
     : base(url, init));
   render(<App />);
   await connect();
-  fireEvent.change(await screen.findByRole("searchbox", { name: /Find music/ }), { target: { value: "x" } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  await screen.findByText("Found");
+  const input = await screen.findByRole("searchbox", { name: /Find music/ });
+  vi.useFakeTimers();
+  fireEvent.change(input, { target: { value: "x" } });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  vi.useRealTimers();
+  expect(screen.getByText("Found")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Play next" })).not.toBeInTheDocument();
   if (canAdd) {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -267,8 +301,11 @@ test("a failed search shows an error", async () => {
     ? new Response("{}", { status: 500 }) : base(url, init));
   render(<App />);
   await connect();
-  fireEvent.click(await screen.findByRole("button", { name: "Search" }));
-  expect(await screen.findByText("Search failed. Please try again.")).toBeInTheDocument();
+  const input = await screen.findByRole("searchbox", { name: /Find music/ });
+  vi.useFakeTimers();
+  fireEvent.change(input, { target: { value: "x" } });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText("Search failed. Please try again.")).toBeInTheDocument();
 });
 
 test("shows the no-session state when the session cannot be loaded", async () => {
