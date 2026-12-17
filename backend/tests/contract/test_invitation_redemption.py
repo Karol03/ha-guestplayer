@@ -1,5 +1,3 @@
-from urllib.parse import parse_qs, urlsplit
-
 import pytest
 from app import core, guest_app
 from app.services.access_tokens import redemption_limiter
@@ -161,16 +159,14 @@ def test_fragment_redemption_requires_an_allowed_origin(make_invitation, headers
         assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 0
 
 
-def test_legacy_link_redirects_to_fragment_without_redeeming(make_invitation) -> None:
+def test_query_token_is_rejected_without_redeeming(make_invitation) -> None:
     invitation_id, token = make_invitation()
     with TestClient(guest_app.app, base_url="https://testserver") as client:
         response = client.get("/invitation", params={"token": token}, follow_redirects=False)
-        assert response.status_code == 303
+        assert response.status_code == 404
         assert "set-cookie" not in response.headers
-        location = urlsplit(response.headers["location"])
-        assert location.path == "/invitation" and not location.query
-        fragment = parse_qs(location.fragment)
-        assert fragment == {"token": [token]}
-        with core.connect() as db:
-            assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 0
-        assert _redeem(client, fragment["token"][0]).status_code == 204
+        assert "location" not in response.headers
+        assert token not in response.text
+    with core.connect() as db:
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (invitation_id,)).fetchone()[0] == 0

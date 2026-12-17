@@ -3,18 +3,17 @@
 Invitation links carry the token in the URL fragment (/invitation#token=...). Browsers never send
 the fragment to the server, so the token cannot end up in access logs of this add-on or of a
 reverse proxy in front of it. The page served for /invitation reads the fragment and posts the
-token to POST /invitation. Links with ?token= created before this change keep working.
+token to POST /invitation.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
-from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from app.api.errors import not_found_page
 from app.api.origin import is_same_site
@@ -74,7 +73,7 @@ def _same_invitation(db, invitation_token: str, device: dict | None) -> bool:
 
 
 def _redeem(request: Request, invitation_token: str, success: Response) -> Response:
-    """Shared by both link formats: rate limit, redeem, and set the access cookie on success."""
+    """Rate limit, redeem, and set the access cookie on success."""
     if request.url.scheme != "https":
         return not_found_page()
 
@@ -107,14 +106,9 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
 
 
 @router.get("/invitation", include_in_schema=False)
-def invitation_page(request: Request, token: str = "") -> Response:
-    if request.url.scheme != "https":
+def invitation_page(request: Request) -> Response:
+    if request.url.scheme != "https" or "token" in request.query_params:
         return not_found_page()
-    if token:
-        # Keep legacy links working without redeeming on GET. An unencoded "+" arrives as a space.
-        fragment = quote(token.replace(" ", "+"), safe="")
-        return RedirectResponse(f"/invitation#token={fragment}", status_code=303,
-                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     return HTMLResponse(_PAGE, headers=_PAGE_HEADERS)
 
 

@@ -27,8 +27,7 @@ required privilege are no-ops (`applied: false`) and never reach Music Assistant
 The player is unavailable (generic 404) without an access token. Guests open the invitation URL
 `<public_url>/invitation#token=<invitation token>`. The token is in the URL fragment, which browsers
 never send to a server, so it does not reach any access log; the page posts it to `POST /invitation`.
-Links in the older `?token=` form still work over HTTPS: they redirect to the fragment form
-without redeeming the invitation on `GET`. nginx logs requests without query strings.
+Links in the older `?token=` form are rejected. nginx logs requests without query strings.
 
 If the invitation is active, within its dates and below its usage limit, the backend registers a
 device (named from the `User-Agent`), issues an access token in the `gp_access` cookie

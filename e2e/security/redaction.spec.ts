@@ -31,17 +31,8 @@ test("player API does not accept legacy header identities", async ({ request }) 
   expect(await response.text()).not.toContain("e2e-active-device");
 });
 
-test("legacy links redeem in the browser without exposing tokens in admin lists", async ({ page, request }) => {
+test("fragment links redeem in the browser without exposing tokens in admin lists", async ({ page, request }) => {
   const origin = "https://127.0.0.1:8000";
-  const legacy = await request.get("/invitation?token=e2e-active-token", {
-    headers: { "X-Forwarded-Proto": "https" },
-    maxRedirects: 0,
-  });
-  expect(legacy.status()).toBe(303);
-  expect(legacy.headers()["set-cookie"]).toBeUndefined();
-  const location = legacy.headers()["location"];
-  expect(location).toBe("/invitation#token=e2e-active-token");
-
   await page.route(`${origin}/**`, async (route) => {
     // Stand in for a TLS-terminating proxy without altering the browser's Origin header.
     const response = await route.fetch({
@@ -58,7 +49,7 @@ test("legacy links redeem in the browser without exposing tokens in admin lists"
   const redemption = page.waitForResponse((response) =>
     response.url() === `${origin}/invitation` && response.request().method() === "POST",
   );
-  await page.goto(`${origin}${location}`);
+  await page.goto(`${origin}/invitation#token=e2e-active-token`);
   const redeemed = await redemption;
   expect(redeemed.status()).toBe(204);
   await page.waitForURL(`${origin}/`);
