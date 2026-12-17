@@ -1,0 +1,22 @@
+import { defineConfig } from "@playwright/test";
+
+// Two separate backends share one database: the guest app (public port) and the admin app
+// (Home Assistant ingress port). Specs reach the admin app through ADMIN_URL in e2e/urls.ts.
+const db = "set GUESTPLAYER_DB=.data\\e2e-guestplayer.sqlite3&& set GUESTPLAYER_PUBLIC_URL=http://127.0.0.1:8000&&";
+
+export default defineConfig({
+  testDir: "./e2e",
+  use: { baseURL: "http://127.0.0.1:8000" },
+  webServer: [
+    {
+      command: `${db} python e2e/admin/seed_admin.py && python -m uvicorn --app-dir backend app.guest_app:app --host 127.0.0.1 --port 8000`,
+      url: "http://127.0.0.1:8000/api/v1/health",
+      reuseExistingServer: false,
+    },
+    {
+      command: `${db} python -m uvicorn --app-dir backend app.admin_app:app --host 127.0.0.1 --port 8001`,
+      url: "http://127.0.0.1:8001/api/v1/admin/config",
+      reuseExistingServer: false,
+    },
+  ],
+});

@@ -1,0 +1,14 @@
+html, body, #root { min-width: 320px; }
+.player {
+  height: 100vh;
+  height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right))
+    max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .player { gap: .35rem; }
+  .track-title { font-size: 1.1rem; }
+  .scroll-section { min-height: 6rem; }
+}

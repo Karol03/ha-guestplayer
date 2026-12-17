@@ -1,0 +1,106 @@
+"""Admin application: configuration, invitations, devices and health, behind HA ingress.
+
+Served only on the ingress port. It never connects to Music Assistant (it reads the status the
+guest application stores) and has no guest player routes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, Query
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.responses import JSONResponse
+
+from app.api.v1.admin_invitations import router as admin_invitations_router
+from app.auth.admin import admin_access, parse_admin_ids
+from app.core import (
+    DB_PATH,
+    connect,
+    create_app,
+    load_ma_status,
+    now,
+    record_event,
+    wait_for_schema,
+)
+from app.db.backup import backup_database
+
+
+class AdminConfig(BaseModel):
+    public_player_enabled: bool = True
+    allowed_admin_ids: list[str] | None = None
+
+
+app = create_app("GuestPlayer Admin")
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    await asyncio.to_thread(wait_for_schema)
+
+
+@app.get("/api/v1/admin/config", dependencies=[Depends(admin_access)])
+def admin_config() -> dict[str, Any]:
+    with connect() as db:
+        config = db.execute("SELECT * FROM configuration WHERE id=1").fetchone()
+    return {"configuration": {
+        "public_player_enabled": bool(config["public_player_enabled"]),
+        "allowed_admin_ids": sorted(parse_admin_ids(config["allowed_admin_ids"])),
+    }}
+
+
+@app.put("/api/v1/admin/config", dependencies=[Depends(admin_access)])
+def save_admin_config(payload: AdminConfig) -> dict[str, str]:
+    with connect() as db:
+        if payload.allowed_admin_ids is not None:
+            db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
+                       (",".join(item.strip() for item in payload.allowed_admin_ids if item.strip()),))
+        db.execute("UPDATE configuration SET public_player_enabled=?, updated_at=? WHERE id=1",
+                   (int(payload.public_player_enabled), now()))
+    record_event("config", "info", "configuration updated")
+    return {"status": "saved"}
+
+
+@app.get("/api/v1/admin/health", dependencies=[Depends(admin_access)])
+def admin_health() -> dict[str, Any]:
+    return {"service": "ok", "music_assistant": load_ma_status()}
+
+
+@app.get("/api/v1/admin/events", dependencies=[Depends(admin_access)])
+def admin_events(cursor: int = Query(0, ge=0)) -> dict[str, Any]:
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id, category, severity, message, details, created_at FROM events "
+            "ORDER BY id DESC LIMIT 50 OFFSET ?", (cursor,)
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/api/v1/admin/backup", dependencies=[Depends(admin_access)])
+def backup() -> dict[str, str]:
+    target = DB_PATH.with_name("guestplayer.backup.sqlite3")
+    backup_database(DB_PATH, target)
+    record_event("system", "info", "database backup created")
+    return {"status": "created"}
+
+
+@app.middleware("http")
+async def protect_admin_assets(request, call_next):
+    # The static admin frontend is only served to requests nginx marked as coming from Supervisor.
+    if request.url.path.startswith("/admin") and request.headers.get("x-ha-verified-source") != "supervisor":
+        return JSONResponse({"error": {"code": "forbidden", "message": "ingress required"}}, status_code=404)
+    return await call_next(request)
+
+
+project_root = Path(__file__).resolve().parents[2]
+admin_dist = Path(os.getenv("GUESTPLAYER_ADMIN_DIST", str(project_root / "apps" / "admin" / "dist")))
+if not admin_dist.exists():
+    admin_dist = Path("/app/frontend/admin")
+
+app.include_router(admin_invitations_router)
+if admin_dist.exists():
+    app.mount("/admin", StaticFiles(directory=admin_dist, html=True), name="admin")

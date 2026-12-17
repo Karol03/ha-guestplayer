@@ -1,0 +1,58 @@
+export type CollectionKind = "artist" | "album" | "track";
+export type PlaybackStatus = "stopped" | "playing" | "paused" | "error";
+export type PlaybackCommand = "play" | "pause" | "resume" | "stop" | "skip" | "seek" | "set_volume";
+export interface CollectionItem {
+  id: string; kind: CollectionKind; parent_id: string | null; title: string;
+  duration_seconds: number | null; availability: "available" | "missing" | "unsupported";
+  updated_at: string;
+}
+export interface PlaybackState {
+  track_id: string | null; status: PlaybackStatus; position_seconds: number;
+  position_at: string; volume: number; queue: string[]; error_code: string | null;
+}
+export interface PlaybackSnapshot { revision: number; state: PlaybackState; }
+export interface ApiError { detail: string | { message: string; current?: PlaybackSnapshot }; }
+
+export type InvitationPrivilege =
+  | "stop"
+  | "forward"
+  | "volume"
+  | "queuing"
+  | "queue_visibility"
+  | "queue_operations";
+
+export interface AdminDevice {
+  id: string;
+  name: string;
+  key: string;
+  invitation_id: string | null;
+  active: boolean;
+  created_at: string;
+  deactivated_at?: string | null;
+}
+
+export interface AdminInvitation {
+  id: string;
+  status: "active" | "inactive";
+  start_at: string;
+  end_at: string;
+  usage_count: number;
+  usage_limit: number;
+  privileges: InvitationPrivilege[];
+  deactivated_at?: string | null;
+  created_at: string;
+}
+
+export interface InvitationCreateRequest {
+  start_at: string;
+  end_at: string;
+  usage_limit: number;
+  privileges: InvitationPrivilege[];
+}
+
+export interface InvitationCreateResponse {
+  invitation: AdminInvitation;
+  token: string;
+  /** Public base URL of the guest player (add-on option public_url); invitations need it. */
+  public_url: string;
+}

@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from app.auth.session import require_player
+from app.services.ma_proxy import PLAYER_ACTIONS, InvalidParams, RateLimited, ma_proxy
+
+router = APIRouter(prefix="/api/v1/player", tags=["player"])
+
+
+class PlayerAction(BaseModel):
+    action: str = Field(min_length=1, max_length=32)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+def player_device(request: Request) -> dict[str, Any]:
+    """Every player endpoint needs a valid access token; without one the answer is 401."""
+    return require_player(request)
+
+
+Device = Annotated[dict[str, Any], Depends(player_device)]
+
+
+@router.post("/actions")
+async def player_action(body: PlayerAction, device: Device) -> dict[str, Any]:
+    if body.action not in PLAYER_ACTIONS:
+        raise HTTPException(422, {"code": "http_422", "message": "unknown action"})
+    try:
+        result = await ma_proxy.perform(device, body.action, body.params)
+    except InvalidParams as exc:
+        raise HTTPException(422, {"code": "http_422", "message": str(exc)}) from exc
+    except RateLimited as exc:
+        raise _too_many(exc) from exc
+    return result.as_dict()
+
+
+@router.get("/state")
+def player_state(device: Device) -> dict[str, Any]:
+    return ma_proxy.state_view(device)
+
+
+@router.get("/queue")
+def player_queue(device: Device) -> dict[str, Any]:
+    return ma_proxy.get_queue(device)
+
+
+@router.get("/search")
+async def player_search(device: Device, q: str = Query("", max_length=200)) -> dict[str, list]:
+    try:
+        return await ma_proxy.search(device, q)
+    except RateLimited as exc:
+        raise _too_many(exc) from exc
+
+
+def _too_many(exc: RateLimited) -> HTTPException:
+    return HTTPException(429, {"code": "rate_limited", "message": "too many requests"},
+                         headers={"Retry-After": str(exc.retry_after)})
+
+
+__all__ = ["router"]
+

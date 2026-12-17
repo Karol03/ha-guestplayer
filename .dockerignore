@@ -1,0 +1,22 @@
+# Only what the Dockerfile copies is needed; keep secrets, test data and tooling out of the image.
+.git
+.github
+.specify
+.claude
+.env*
+*.log
+node_modules
+coverage
+**/__pycache__
+**/*.py[cod]
+.venv
+venv
+.pytest_cache
+.ruff_cache
+.data
+backend/.data
+backend/tests
+e2e
+test-results
+playwright-report
+specs

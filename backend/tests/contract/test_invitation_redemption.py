@@ -1,0 +1,150 @@
+from app import core, guest_app
+from app.services.access_tokens import redemption_limiter
+from fastapi.testclient import TestClient
+
+
+def _redeem(client, token, **kwargs):
+    return client.get("/invitation", params={"token": token}, follow_redirects=False, **kwargs)
+
+
+def test_successful_redemption_sets_hardened_cookie_and_registers_device(make_invitation) -> None:
+    invitation_id, token = make_invitation(["volume"])
+    with TestClient(guest_app.app, base_url="https://testserver") as client:
+        response = _redeem(client, token, headers={"User-Agent": "TestAgent/1.0"})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/"
+        assert response.headers["cache-control"] == "no-store"
+        cookie = response.headers["set-cookie"]
+        for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", "Max-Age="):
+            assert flag.lower() in cookie.lower()
+        access = response.cookies["gp_access"]
+        assert len(access) >= 86 and access not in response.text
+    with core.connect() as db:
+        device = db.execute(
+            "SELECT name, token_hash FROM devices WHERE invitation_id=?", (invitation_id,)
+        ).fetchone()
+        assert device["name"] == "TestAgent/1.0"
+        assert device["token_hash"] and device["token_hash"] != access
+        assert db.execute(
+            "SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)
+        ).fetchone()[0] == 1
+
+
+def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
+    cases = {
+        "unknown": "does-not-exist",
+        "not-started": make_invitation(start_offset=3600, end_offset=7200)[1],
+        "expired": make_invitation(start_offset=-7200, end_offset=-3600)[1],
+    }
+    inactive_id, inactive = make_invitation()
+    with core.connect() as db:
+        db.execute("UPDATE invitations SET active=0 WHERE id=?", (inactive_id,))
+    cases["inactive"] = inactive
+    exhausted_id, exhausted = make_invitation(usage_limit=1)
+    with core.connect() as db:
+        db.execute("UPDATE invitations SET usage_count=1 WHERE id=?", (exhausted_id,))
+    cases["exhausted"] = exhausted
+
+    with TestClient(guest_app.app) as client:
+        bodies = set()
+        for token in cases.values():
+            response = _redeem(client, token)
+            assert response.status_code == 404
+            assert "set-cookie" not in response.headers
+            bodies.add(response.text)
+        assert len(bodies) == 1
+
+
+def test_repeated_failures_are_rate_limited(make_invitation) -> None:
+    _, valid = make_invitation()
+    with TestClient(guest_app.app) as client:
+        for _ in range(redemption_limiter.max_failures):
+            assert _redeem(client, "wrong").status_code == 404
+        limited = _redeem(client, valid)
+        assert limited.status_code == 404
+        assert int(limited.headers["retry-after"]) >= 1
+        assert "set-cookie" not in limited.headers
+
+
+def test_redeeming_again_with_valid_cookie_does_not_consume_use(make_invitation) -> None:
+    invitation_id, token = make_invitation(usage_limit=2)
+    other_id, other = make_invitation()
+    with TestClient(guest_app.app) as client:
+        first = _redeem(client, token)
+        cookie = {"Cookie": f"gp_access={first.cookies['gp_access']}"}
+        again = _redeem(client, token, headers=cookie)
+        assert again.status_code == 303 and "set-cookie" not in again.headers
+        different = _redeem(client, other, headers=cookie)
+        assert different.status_code == 303 and "set-cookie" in different.headers
+    with core.connect() as db:
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (other_id,)).fetchone()[0] == 1
+
+
+def test_plain_http_redemption_sets_a_cookie_the_browser_keeps(make_invitation) -> None:
+    _, token = make_invitation(["volume"])
+    with TestClient(guest_app.app) as client:
+        response = _redeem(client, token)
+        assert response.status_code == 303
+        cookie = response.headers["set-cookie"].lower()
+        assert "secure" not in cookie and "samesite=lax" in cookie and "httponly" in cookie
+
+
+def test_cookie_is_secure_when_public_url_is_https_even_over_http(make_invitation, monkeypatch) -> None:
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example")
+    _, token = make_invitation()
+    with TestClient(guest_app.app, base_url="http://testserver") as client:
+        assert "secure" in _redeem(client, token).headers["set-cookie"].lower()
+
+
+def test_invitation_token_is_stored_only_as_hash(make_invitation) -> None:
+    invitation_id, token = make_invitation()
+    with core.connect() as db:
+        stored = db.execute("SELECT token FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0]
+    assert stored != token and len(stored) == 64
+
+
+def test_disabled_public_player_refuses_tokens_and_redemption(issue_access, make_invitation) -> None:
+    headers = issue_access()[0]
+    _, token = make_invitation()
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET public_player_enabled=0 WHERE id=1")
+    with TestClient(guest_app.app) as client:
+        assert client.get("/api/v1/session", headers=headers).status_code == 401
+        assert _redeem(client, token).status_code == 404
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET public_player_enabled=1 WHERE id=1")
+
+
+def test_fragment_link_page_never_needs_the_token_in_the_url(make_invitation) -> None:
+    with TestClient(guest_app.app) as client:
+        page = client.get("/invitation")
+        assert page.status_code == 200
+        assert "location.hash" in page.text
+        assert page.headers["referrer-policy"] == "no-referrer"
+        assert "script-src 'sha256-" in page.headers["content-security-policy"]
+        assert "set-cookie" not in page.headers
+
+
+def test_fragment_link_redeems_by_post(make_invitation) -> None:
+    invitation_id, token = make_invitation(["volume"])
+    with TestClient(guest_app.app) as client:
+        redeemed = client.post("/invitation", json={"token": token})
+        assert redeemed.status_code == 204
+        assert "gp_access=" in redeemed.headers["set-cookie"]
+        assert client.get("/api/v1/session").status_code == 200
+        again = client.post("/invitation", json={"token": token})
+        assert again.status_code == 204  # same invitation on the same device: no second use
+        assert client.post("/invitation", json={"token": "does-not-exist"}).status_code == 404
+    with core.connect() as db:
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?",
+                          (invitation_id,)).fetchone()[0] == 1
+
+
+def test_fragment_redemption_rejects_cross_site_posts(make_invitation) -> None:
+    _, token = make_invitation()
+    with TestClient(guest_app.app) as client:
+        response = client.post("/invitation", json={"token": token},
+                               headers={"Origin": "https://evil.example"})
+        assert response.status_code == 404
+        assert "set-cookie" not in response.headers

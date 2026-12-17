@@ -1,0 +1,479 @@
+"""Authorized actions, state cache and per-client fan-out between player apps and Music Assistant."""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from app.auth.session import has_privilege
+from app.services.music_assistant import (
+    MA_COMMANDS,
+    STATUS_CONNECTED,
+    STATUS_UNCONFIGURED,
+    MusicAssistantClient,
+    MusicAssistantError,
+    MusicAssistantOptions,
+    MusicAssistantUnavailable,
+)
+from app.services.rate_limit import RateLimited, SlidingWindowLimiter
+
+logger = logging.getLogger("guestplayer.ma_proxy")
+
+ACTION_PRIVILEGES = {
+    "play": "stop", "pause": "stop", "stop": "stop", "shuffle": "stop", "repeat": "stop",
+    "next": "forward", "previous": "forward", "seek": "forward", "play_item": "forward",
+    "set_volume": "volume", "mute": "volume",
+    "search": "queuing", "add_to_queue": "queuing",
+    "get_queue": "queue_visibility",
+    "remove_item": "queue_operations", "clear_queue": "queue_operations", "move_item": "queue_operations",
+}
+PLAYER_ACTIONS = tuple(name for name in ACTION_PRIVILEGES if name not in ("search", "get_queue"))
+QUEUE_LIMIT = 200
+SEARCH_LIMIT = 10
+# Per device: Music Assistant searches hit external providers, so they are limited harder.
+SEARCHES_PER_MINUTE = 20
+ACTIONS_PER_MINUTE = 60
+# add_to_queue accepts only URIs that search recently returned to the same device.
+OFFERED_TTL_SECONDS = 3600.0
+OFFERED_PER_DEVICE = 300
+
+
+class InvalidParams(ValueError):
+    pass
+
+
+# Guests may only queue media items from the library or a music provider (the URIs search returns),
+# never raw stream URLs or local paths that Music Assistant would also happily play.
+_MEDIA_URI = re.compile(
+    r"^(?P<provider>[a-z0-9_]+(?:--[A-Za-z0-9_]+)?)://"
+    r"(?:track|album|playlist|artist|radio|audiobook|podcast|podcast_episode)/\S+$")
+# "builtin" and "url" items carry a raw URL or local path as their item id.
+_BLOCKED_PROVIDERS = {"http", "https", "file", "ftp", "rtsp", "rtmp", "data", "builtin", "url"}
+
+
+def is_library_uri(uri: str) -> bool:
+    match = _MEDIA_URI.match(uri)
+    return bool(match) and match.group("provider").split("--")[0] not in _BLOCKED_PROVIDERS
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    applied: bool
+    status: str = "ok"
+    message: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"applied": self.applied, "status": self.status}
+        if self.message:
+            body["message"] = self.message
+        return body
+
+
+NOOP = ActionResult(False, "ok")
+
+
+
+def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Return normalized params or raise InvalidParams."""
+    if action not in ACTION_PRIVILEGES:
+        raise InvalidParams("unknown action")
+
+    def number(key: str, low: float, high: float | None = None) -> float:
+        value = params.get(key)
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise InvalidParams(f"{key} must be a number")
+        if not math.isfinite(value):
+            raise InvalidParams(f"{key} must be finite")
+        if value < low or (high is not None and value > high):
+            raise InvalidParams(f"{key} is out of range")
+        return float(value)
+
+    def text(key: str, limit: int = 512) -> str:
+        value = params.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value) > limit:
+            raise InvalidParams(f"{key} must be a non-empty string")
+        return value
+
+    if action == "seek":
+        return {"position_seconds": number("position_seconds", 0)}
+    if action == "set_volume":
+        return {"volume": number("volume", 0, 100)}
+    if action == "mute":
+        muted = params.get("muted", True)
+        if not isinstance(muted, bool):
+            raise InvalidParams("muted must be a boolean")
+        return {"muted": muted}
+    if action == "shuffle":
+        enabled = params.get("enabled")
+        if not isinstance(enabled, bool):
+            raise InvalidParams("enabled must be a boolean")
+        return {"enabled": enabled}
+    if action == "repeat":
+        repeat_mode = params.get("mode")
+        if repeat_mode not in ("off", "one", "all"):
+            raise InvalidParams("mode must be off, one or all")
+        return {"mode": repeat_mode}
+    if action == "add_to_queue":
+        mode = params.get("mode", "end")
+        if mode not in ("next", "end"):
+            raise InvalidParams("mode must be next or end")
+        uri = text("uri")
+        if not is_library_uri(uri):
+            raise InvalidParams("uri must reference a Music Assistant media item")
+        return {"uri": uri, "mode": mode}
+    if action in ("remove_item", "play_item"):
+        return {"queue_item_id": text("queue_item_id")}
+    if action == "move_item":
+        return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0))}
+    if action == "search":
+        return {"q": text("q", 200)}
+    return {}
+
+
+def _image(item: dict[str, Any] | None) -> str | None:
+    image = (item or {}).get("image")
+    if isinstance(image, dict):
+        return image.get("path")
+    media = (item or {}).get("media_item")
+    if isinstance(media, dict) and media is not item:
+        return _image(media)
+    return None
+
+
+def _artist(item: dict[str, Any]) -> str | None:
+    media = item.get("media_item") if isinstance(item.get("media_item"), dict) else item
+    artists = media.get("artists")
+    if isinstance(artists, list) and artists:
+        names = [a.get("name") for a in artists if isinstance(a, dict) and a.get("name")]
+        return ", ".join(names) or None
+    return media.get("artist") if isinstance(media.get("artist"), str) else None
+
+
+def _album(item: dict[str, Any]) -> str | None:
+    media = item.get("media_item") if isinstance(item.get("media_item"), dict) else item
+    album = media.get("album")
+    return album.get("name") if isinstance(album, dict) else None
+
+
+def map_queue_item(item: dict[str, Any], position: int) -> dict[str, Any]:
+    return {
+        "queue_item_id": str(item.get("queue_item_id", "")),
+        "position": position,
+        "title": item.get("name") or (item.get("media_item") or {}).get("name"),
+        "artist": _artist(item),
+        "album": _album(item),
+        "duration": item.get("duration"),
+        "image_ref": _image(item),
+        "added_by": item.get("added_by"),
+    }
+
+
+def map_search_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {"uri": item.get("uri"), "title": item.get("name"), "artist": _artist(item),
+            "image_ref": _image(item)}
+
+
+class Subscriber:
+    def __init__(self, sink: Callable[[dict[str, Any]], None],
+                 get_device: Callable[[], dict[str, Any] | None]) -> None:
+        self.sink = sink
+        self.get_device = get_device
+
+
+class MusicAssistantProxy:
+    def __init__(self) -> None:
+        self.client = MusicAssistantClient(MusicAssistantOptions(None, ""))
+        self.player: dict[str, Any] | None = None
+        self.queue_state: dict[str, Any] = {}
+        self.queue_items: list[dict[str, Any]] = []
+        self.position_at: float = 0.0
+        self.subscribers: list[Subscriber] = []
+        # device id -> {uri: monotonic time search returned it}
+        self._offered: dict[str, OrderedDict[str, float]] = {}
+        self.search_limiter = SlidingWindowLimiter(SEARCHES_PER_MINUTE, 60.0)
+        self.action_limiter = SlidingWindowLimiter(ACTIONS_PER_MINUTE, 60.0)
+        # Called with health() whenever the connection status changes, so another process
+        # (the admin app) can show it without connecting to Music Assistant itself.
+        self.on_health: Callable[[dict[str, Any]], None] | None = None
+
+    # lifecycle
+    async def start(self, options: MusicAssistantOptions | None = None,
+                    client: MusicAssistantClient | None = None) -> None:
+        await self.stop()
+        self.client = client or MusicAssistantClient(options or MusicAssistantOptions.from_env())
+        self.client.on_event = self._on_event
+        self.client.on_status = self._on_status
+        self.client.on_ready = self._resync
+        self._reset_state()
+        self._report_health()
+        await self.client.start()
+
+    async def stop(self) -> None:
+        await self.client.stop()
+        self._reset_state()
+
+    def _reset_state(self) -> None:
+        self.player = None
+        self.queue_state = {}
+        self.queue_items = []
+
+    @property
+    def status(self) -> str:
+        return self.client.status
+
+    def health(self) -> dict[str, Any]:
+        return {"status": self.status, "last_synced_at": self.client.last_synced_at}
+
+    def _report_health(self) -> None:
+        if self.on_health is None:
+            return
+        try:
+            self.on_health(self.health())
+        except Exception as exc:  # noqa: BLE001 - status reporting must never break playback
+            logger.warning("failed to report music assistant status: %s", type(exc).__name__)
+
+    def _preferred_player_id(self) -> str | None:
+        options = getattr(self.client, "options", None)
+        return getattr(options, "player_id", None)
+
+    def _accepts_player(self, data: dict[str, Any]) -> bool:
+        preferred = self._preferred_player_id()
+        return not preferred or data.get("player_id") == preferred
+
+    # state sync
+    async def _resync(self) -> None:
+        players = await self.client.request(MA_COMMANDS["players"])
+        available = [p for p in players or [] if isinstance(p, dict) and p.get("available", True)]
+        preferred = self._preferred_player_id()
+        if preferred:
+            available = [p for p in available if p.get("player_id") == preferred]
+        self.player = available[0] if available else None
+        await self._refresh_queue()
+        await self._publish()
+        self._report_health()
+    async def _refresh_queue(self) -> None:
+        if not self.player:
+            self.queue_state, self.queue_items = {}, []
+            return
+        queue_id = self.player["player_id"]
+        try:
+            self.queue_state = await self.client.request(MA_COMMANDS["queue"], {"queue_id": queue_id}) or {}
+            items = await self.client.request(
+                MA_COMMANDS["queue_items"], {"queue_id": queue_id, "limit": QUEUE_LIMIT, "offset": 0})
+        except MusicAssistantError:
+            return
+        self.queue_items = [i for i in items or [] if isinstance(i, dict)]
+        self.position_at = time.time()
+
+    async def _on_event(self, message: dict[str, Any]) -> None:
+        event, data, object_id = message.get("event"), message.get("data"), message.get("object_id")
+        if event in ("player_updated", "player_added") and isinstance(data, dict):
+            if self.player is None:
+                if data.get("available", True) and self._accepts_player(data):
+                    self.player = data
+                    await self._refresh_queue()
+            elif data.get("player_id") == self.player.get("player_id"):
+                if data.get("available", True):
+                    self.player = data
+                else:
+                    self.player = None
+                    self.queue_state, self.queue_items = {}, []
+            await self._publish()
+        elif event == "player_removed" and self.player and object_id == self.player.get("player_id"):
+            self.player = None
+            self.queue_state, self.queue_items = {}, []
+            await self._publish()
+        elif event == "queue_updated" and isinstance(data, dict):
+            if self.player and data.get("queue_id") == self.player.get("player_id"):
+                self.queue_state = data
+                self.position_at = time.time()
+                await self._publish()
+        elif event in ("queue_items_updated", "queue_added") and self.player \
+                and object_id == self.player.get("player_id"):
+            await self._refresh_queue()
+            await self._publish()
+        elif event == "queue_time_updated" and self.player and object_id == self.player.get("player_id") \
+                and isinstance(data, int | float):
+            self.queue_state["elapsed_time"] = data
+            self.position_at = time.time()
+
+    async def _on_status(self, status: str) -> None:
+        self._report_health()
+        if status != STATUS_CONNECTED:
+            self.player = None
+            self.queue_state, self.queue_items = {}, []
+        for subscriber in list(self.subscribers):
+            subscriber.sink({"type": "connection", "status": status})
+        await self._publish()
+
+    # views
+    def _track(self) -> dict[str, Any] | None:
+        current = self.queue_state.get("current_item")
+        if not isinstance(current, dict):
+            return None
+        return {
+            "title": current.get("name") or (current.get("media_item") or {}).get("name"),
+            "artist": _artist(current), "album": _album(current),
+            "duration": current.get("duration"), "image_ref": _image(current),
+            "position_seconds": self.queue_state.get("elapsed_time", 0),
+            "position_at": self.position_at,
+        }
+
+    def _player_view(self) -> dict[str, Any] | None:
+        if not self.player:
+            return None
+        return {
+            "player_id": self.player.get("player_id"),
+            "name": self.player.get("display_name") or self.player.get("name"),
+            "available": self.player.get("available", True),
+            "state": self.player.get("playback_state") or self.player.get("state") or "idle",
+            "volume": self.player.get("volume_level", 0),
+            "muted": bool(self.player.get("volume_muted", False)),
+        }
+
+    def _queue_view(self) -> list[dict[str, Any]]:
+        return [map_queue_item(item, index) for index, item in enumerate(self.queue_items)]
+
+    def state_view(self, device: dict[str, Any] | None) -> dict[str, Any]:
+        connection = {"status": self.status, "last_synced_at": self.client.last_synced_at}
+        if device is None or self.status == STATUS_UNCONFIGURED:
+            return {"connection": connection, "player": None, "track": None, "queue": []}
+        return {
+            "connection": connection,
+            "player": self._player_view(),
+            "track": self._track(),
+            "queue": self._queue_view() if has_privilege(device, "queue_visibility") else [],
+        }
+
+    # fan-out
+    def subscribe(self, sink: Callable[[dict[str, Any]], None],
+                  get_device: Callable[[], dict[str, Any] | None]) -> Subscriber:
+        subscriber = Subscriber(sink, get_device)
+        self.subscribers.append(subscriber)
+        return subscriber
+
+    def unsubscribe(self, subscriber: Subscriber) -> None:
+        if subscriber in self.subscribers:
+            self.subscribers.remove(subscriber)
+
+    def snapshot_for(self, subscriber: Subscriber) -> None:
+        subscriber.sink({"type": "state", **self.state_view(subscriber.get_device())})
+
+    async def _publish(self) -> None:
+        for subscriber in list(self.subscribers):
+            try:
+                self.snapshot_for(subscriber)
+            except Exception as exc:  # noqa: BLE001 - one bad client must not affect the others
+                logger.warning("failed to publish state to a client: %s", type(exc).__name__)
+
+    # information
+    def get_queue(self, device: dict[str, Any] | None) -> dict[str, Any]:
+        if self.status == STATUS_UNCONFIGURED or not has_privilege(device, "queue_visibility"):
+            return {"items": []}
+        return {"items": self._queue_view()}
+
+    async def search(self, device: dict[str, Any] | None, query: str) -> dict[str, list]:
+        empty: dict[str, list] = {"tracks": [], "albums": [], "playlists": []}
+        if self.status != STATUS_CONNECTED or not has_privilege(device, "queuing") or not query.strip():
+            return empty
+        self.search_limiter.check(device["device_id"])  # raises RateLimited
+        try:
+            result = await self.client.request(
+                MA_COMMANDS["search"],
+                {"search_query": query, "media_types": ["track", "album", "playlist"], "limit": SEARCH_LIMIT})
+        except MusicAssistantError:
+            return empty
+        result = result if isinstance(result, dict) else {}
+        found = {key: [map_search_item(i) for i in result.get(key, []) if isinstance(i, dict)]
+                 for key in empty}
+        self.offer(device["device_id"], [item["uri"] for items in found.values() for item in items])
+        return found
+
+    # URIs a device may queue
+    def offer(self, device_id: str, uris: list[Any]) -> None:
+        offered = self._offered.setdefault(device_id, OrderedDict())
+        stamp = time.monotonic()
+        for uri in uris:
+            if isinstance(uri, str) and is_library_uri(uri):
+                offered.pop(uri, None)
+                offered[uri] = stamp
+        while len(offered) > OFFERED_PER_DEVICE:
+            offered.popitem(last=False)
+        self._prune_offered(stamp)
+
+    def _prune_offered(self, stamp: float) -> None:
+        for device_id in list(self._offered):
+            offered = self._offered[device_id]
+            while offered and stamp - next(iter(offered.values())) > OFFERED_TTL_SECONDS:
+                offered.popitem(last=False)
+            if not offered:
+                del self._offered[device_id]
+
+    def was_offered(self, device_id: str, uri: str) -> bool:
+        self._prune_offered(time.monotonic())
+        return uri in self._offered.get(device_id, {})
+
+    # actions
+    async def perform(self, device: dict[str, Any] | None, action: str,
+                      params: dict[str, Any]) -> ActionResult:
+        params = validate_params(action, params)
+        privilege = ACTION_PRIVILEGES[action]
+        if self.status == STATUS_UNCONFIGURED or not has_privilege(device, privilege):
+            return NOOP
+        self.action_limiter.check(device["device_id"])  # raises RateLimited
+        if action == "add_to_queue" and not self.was_offered(device["device_id"], params["uri"]):
+            raise InvalidParams("uri must come from a search result")
+        if self.status != STATUS_CONNECTED or self.player is None:
+            return ActionResult(False, "unavailable", "playback is unavailable")
+        try:
+            command, args = self._build(action, params)
+            await self.client.request(command, args)
+        except MusicAssistantUnavailable:
+            logger.info("action %s not applied: unavailable", action)
+            return ActionResult(False, "unavailable", "playback is unavailable")
+        except MusicAssistantError as exc:
+            logger.warning("music assistant rejected %s: %s", action, type(exc).__name__)
+            return ActionResult(False, "error", "music assistant could not perform the action")
+        logger.info("action %s applied", action)
+        return ActionResult(True)
+
+    def _build(self, action: str, params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        player_id = self.player["player_id"]
+        queue = {"queue_id": player_id}
+        if action in ("play", "pause", "stop", "next", "previous", "clear_queue"):
+            return MA_COMMANDS["clear" if action == "clear_queue" else action], queue
+        if action == "seek":
+            return MA_COMMANDS["seek"], {**queue, "position": int(params["position_seconds"])}
+        if action == "shuffle":
+            return MA_COMMANDS["shuffle"], {**queue, "shuffle_enabled": params["enabled"]}
+        if action == "repeat":
+            return MA_COMMANDS["repeat"], {**queue, "repeat_mode": params["mode"]}
+        if action == "set_volume":
+            return MA_COMMANDS["set_volume"], {"player_id": player_id, "volume_level": int(params["volume"])}
+        if action == "mute":
+            return MA_COMMANDS["mute"], {"player_id": player_id, "muted": params["muted"]}
+        if action == "add_to_queue":
+            option = "next" if params["mode"] == "next" else "add"
+            return MA_COMMANDS["play_media"], {**queue, "media": params["uri"], "option": option}
+        if action == "remove_item":
+            return MA_COMMANDS["delete_item"], {**queue, "item_id_or_index": params["queue_item_id"]}
+        if action == "play_item":
+            return MA_COMMANDS["play_index"], {**queue, "index": params["queue_item_id"]}
+        current = next((i for i, item in enumerate(self.queue_items)
+                        if str(item.get("queue_item_id")) == params["queue_item_id"]), None)
+        if current is None:
+            raise MusicAssistantError("queue item not found")
+        target = min(params["new_position"], max(len(self.queue_items) - 1, 0))
+        return MA_COMMANDS["move_item"], {**queue, "queue_item_id": params["queue_item_id"],
+                                          "pos_shift": target - current}
+
+
+ma_proxy = MusicAssistantProxy()
+
+__all__ = ["ActionResult", "InvalidParams", "RateLimited", "ma_proxy"]

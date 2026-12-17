@@ -1,0 +1,217 @@
+from datetime import UTC, datetime, timedelta
+from time import sleep
+
+from app import admin_app, core, guest_app
+from app.services import invitations as invitation_service
+from fastapi.testclient import TestClient
+
+
+def _authorized_database(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example")
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    core.run_migrations()
+    with core.connect() as db:
+        db.execute(
+            "UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
+            ("admin",),
+        )
+
+
+def _headers() -> dict[str, str]:
+    return {
+        "X-HA-Verified-User": "admin",
+        "X-HA-Verified-Source": "supervisor",
+    }
+
+
+def test_admin_invitation_routes_require_ingress_identity(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    with TestClient(admin_app.app) as client:
+        assert client.get("/api/v1/admin/devices").status_code == 401
+        assert client.get("/api/v1/admin/invitations").status_code == 401
+
+
+def test_device_list_and_deactivation_are_admin_only(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    with core.connect() as db:
+        db.execute(
+            "INSERT INTO devices(id,name,key,invitation_id,active,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            ("device-1", "Living room", "device-key", None, 1, datetime.now(UTC).isoformat()),
+        )
+    with TestClient(admin_app.app) as client:
+        listed = client.get("/api/v1/admin/devices", headers=_headers())
+        assert listed.status_code == 200
+        assert listed.json()["items"][0]["name"] == "Living room"
+        assert client.post(
+            "/api/v1/admin/devices/device-1/deactivate",
+            headers=_headers(),
+        ).json() == {"status": "deactivated", "device_id": "device-1"}
+        assert client.get("/api/v1/admin/devices", headers=_headers()).json()["items"][0]["active"] is False
+
+
+def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    start = datetime.now(UTC) + timedelta(seconds=1)
+    end = start + timedelta(days=1)
+    with TestClient(admin_app.app) as client:
+        response = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": start.isoformat(),
+                "end_at": end.isoformat(),
+                "usage_limit": 16,
+                "privileges": ["volume", "queue_visibility"],
+            },
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert len(body["token"]) == 88
+        assert set(body["invitation"]["privileges"]) == {"volume", "queue_visibility"}
+        listed = client.get("/api/v1/admin/invitations", headers=_headers())
+        assert listed.status_code == 200
+        assert "token" not in listed.json()["items"][0]
+
+        invalid = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+                "end_at": end.isoformat(),
+                "usage_limit": 17,
+                "privileges": [],
+            },
+        )
+        assert invalid.status_code == 422
+
+
+def test_invitation_deactivation_is_persistent(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    start = datetime.now(UTC) + timedelta(minutes=1)
+    end = start + timedelta(days=1)
+    with TestClient(admin_app.app) as client:
+        created = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": start.isoformat(),
+                "end_at": end.isoformat(),
+                "usage_limit": 1,
+                "privileges": [],
+            },
+        ).json()
+        invitation_id = created["invitation"]["id"]
+        result = client.post(
+            f"/api/v1/admin/invitations/{invitation_id}/deactivate",
+            headers=_headers(),
+        )
+        assert result.status_code == 200
+        item = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"][0]
+        assert item["status"] == "inactive"
+
+
+def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    start = datetime.now(UTC) + timedelta(seconds=1)
+    end = start + timedelta(days=1)
+    with TestClient(admin_app.app) as client, TestClient(guest_app.app) as guest:
+        created = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": start.isoformat(),
+                "end_at": end.isoformat(),
+                "usage_limit": 1,
+                "privileges": [],
+            },
+        ).json()
+        sleep(1.2)
+        redeemed = guest.get(
+            "/invitation", params={"token": created["token"]},
+            headers={"User-Agent": "Kitchen tablet"}, follow_redirects=False,
+        )
+        assert redeemed.status_code == 303
+        cookie = {"Cookie": f"gp_access={redeemed.cookies['gp_access']}"}
+        guest.cookies.clear()  # a second, different device tries the exhausted invitation
+        exhausted = guest.get("/invitation", params={"token": created["token"]}, follow_redirects=False)
+        assert exhausted.status_code == 404
+        device = client.get("/api/v1/admin/devices", headers=_headers()).json()["items"][0]
+        assert device["name"] == "Kitchen tablet"
+        assert "token_hash" not in device
+        assert guest.get("/api/v1/session", headers=cookie).status_code == 200
+        client.post(f"/api/v1/admin/devices/{device['id']}/deactivate", headers=_headers())
+        assert guest.get("/api/v1/session", headers=cookie).status_code == 401
+
+
+def test_invitation_generation_failure_returns_actionable_error(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.setattr(invitation_service.secrets, "token_bytes", lambda _: (_ for _ in ()).throw(OSError("entropy unavailable")))
+    current = datetime.now(UTC)
+    with TestClient(admin_app.app) as client:
+        response = client.post(
+            "/api/v1/admin/invitations",
+            headers=_headers(),
+            json={
+                "start_at": (current + timedelta(minutes=1)).isoformat(),
+                "end_at": (current + timedelta(days=1)).isoformat(),
+                "usage_limit": 1,
+                "privileges": [],
+            },
+        )
+    assert response.status_code == 503
+    assert response.json()["error"]["message"] == "invitation generation failed"
+
+
+def test_empty_allow_list_admits_any_ingress_administrator(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    core.run_migrations()
+    headers = {"X-HA-Verified-User": "8f2c0a", "X-HA-Verified-Source": "supervisor"}
+    with TestClient(admin_app.app) as client:
+        assert client.get("/api/v1/admin/invitations", headers=headers).status_code == 200
+        with core.connect() as db:
+            db.execute("UPDATE configuration SET allowed_admin_ids='[\"someone-else\"]' WHERE id=1")
+        assert client.get("/api/v1/admin/invitations", headers=headers).status_code == 403
+
+
+def test_invitation_starting_this_minute_is_accepted(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example/")
+    start = datetime.now(UTC).replace(second=0, microsecond=0)
+    with TestClient(admin_app.app) as client:
+        response = client.post("/api/v1/admin/invitations", headers=_headers(), json={
+            "start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat(),
+            "usage_limit": 1, "privileges": []})
+        assert response.status_code == 200
+        assert response.json()["public_url"] == "https://music.example"
+        too_early = client.post("/api/v1/admin/invitations", headers=_headers(), json={
+            "start_at": (start - timedelta(minutes=10)).isoformat(),
+            "end_at": (start + timedelta(hours=1)).isoformat(), "usage_limit": 1, "privileges": []})
+        assert too_early.status_code == 422
+
+
+def test_supervisor_groups_must_include_ha_administrator(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    core.run_migrations()
+    base = {"X-HA-Verified-User": "8f2c0a", "X-HA-Verified-Source": "supervisor"}
+    with TestClient(admin_app.app) as client:
+        user = {**base, "X-HA-Verified-Groups": "system-users"}
+        admin = {**base, "X-HA-Verified-Groups": "system-users,system-admin"}
+        assert client.get("/api/v1/admin/invitations", headers=user).status_code == 403
+        assert client.get("/api/v1/admin/config", headers=user).status_code == 403
+        assert client.get("/api/v1/admin/invitations", headers=admin).status_code == 200
+        assert client.get("/api/v1/admin/config", headers=admin).status_code == 200
+
+
+def test_invitations_need_a_configured_public_url(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.delenv("GUESTPLAYER_PUBLIC_URL")
+    start = datetime.now(UTC)
+    with TestClient(admin_app.app) as client:
+        response = client.post("/api/v1/admin/invitations", headers=_headers(), json={
+            "start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat(),
+            "usage_limit": 1, "privileges": []})
+        assert response.status_code == 422
+        assert "public_url" in response.json()["error"]["message"]
+    with core.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM invitations").fetchone()[0] == 0

@@ -1,0 +1,63 @@
+from app.guest_app import app
+from conftest import connected_state
+from fastapi.testclient import TestClient
+
+
+def test_actions_reach_ma_only_with_privilege(fake_ma, issue_access) -> None:
+    allowed = issue_access(["stop"])[0]
+    denied = issue_access(["volume"])[0]
+    with TestClient(app) as client:
+        connected_state(client, allowed)
+        ok = client.post("/api/v1/player/actions", headers=allowed, json={"action": "play"})
+        assert ok.status_code == 200
+        assert ok.json() == {"applied": True, "status": "ok"}
+        assert fake_ma.commands_named("player_queues/play") == [{"queue_id": "p1"}]
+
+        response = client.post("/api/v1/player/actions", headers=denied, json={"action": "pause"})
+        assert response.status_code == 200
+        assert response.json() == {"applied": False, "status": "ok"}
+        for headers in ({}, {"Cookie": "gp_access=bad"}):
+            response = client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"})
+            assert response.status_code == 401
+        assert fake_ma.commands_named("player_queues/pause") == []
+
+
+def test_volume_and_seek_are_mapped(fake_ma, issue_access) -> None:
+    headers = issue_access(["volume", "forward"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        client.post("/api/v1/player/actions", headers=headers, json={"action": "set_volume", "params": {"volume": 55}})
+        client.post("/api/v1/player/actions", headers=headers, json={"action": "seek", "params": {"position_seconds": 12}})
+    assert fake_ma.commands_named("players/cmd/volume_set") == [{"player_id": "p1", "volume_level": 55}]
+    assert fake_ma.commands_named("player_queues/seek") == [{"queue_id": "p1", "position": 12}]
+
+
+def test_malformed_requests_are_422(fake_ma, issue_access) -> None:
+    headers = issue_access(["volume"])[0]
+    with TestClient(app) as client:
+        for body in ({}, {"action": "explode"}, {"action": "set_volume", "params": {"volume": 500}},
+                     {"action": "set_volume", "params": {"volume": "x"}}):
+            assert client.post("/api/v1/player/actions", headers=headers, json=body).status_code == 422
+
+
+def test_ma_rejection_is_reported_as_error(fake_ma, issue_access) -> None:
+    headers = issue_access(["forward"])[0]
+    fake_ma.fail_commands.add("player_queues/next")
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        body = client.post("/api/v1/player/actions", headers=headers, json={"action": "next"}).json()
+    assert (body["applied"], body["status"]) == (False, "error")
+
+
+def test_flooding_actions_gets_429_with_retry_after(fake_ma, issue_access) -> None:
+    from app.services.ma_proxy import ACTIONS_PER_MINUTE
+
+    headers = issue_access(["stop"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        for _ in range(ACTIONS_PER_MINUTE):
+            assert client.post("/api/v1/player/actions", headers=headers,
+                               json={"action": "pause"}).status_code == 200
+        limited = client.post("/api/v1/player/actions", headers=headers, json={"action": "pause"})
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) >= 1
