@@ -5,6 +5,37 @@ const queue = ["One", "Two", "Three"].map((title, position) => ({
   queue_item_id: title, title, position, artist: null,
 }));
 
+const swipeHint = /Swipe left or right to remove\./;
+const dragHint = /Drag the handle to reorder\./;
+
+test("shows gesture hints only while the queue is empty", () => {
+  const props = { privileges: ["queue_edit", "queue_clear"], onAction: vi.fn(), disabled: false };
+  const { rerender } = render(<QueueView {...props} queue={[]} />);
+  expect(screen.getByText(swipeHint)).toBeVisible();
+  expect(screen.getByText(dragHint)).toBeVisible();
+
+  rerender(<QueueView {...props} queue={queue.slice(0, 1)} />);
+  expect(screen.queryByText(swipeHint)).not.toBeInTheDocument();
+  expect(screen.queryByText(dragHint)).not.toBeInTheDocument();
+
+  rerender(<QueueView {...props} queue={[]} />);
+  expect(screen.getByText(swipeHint)).toBeVisible();
+  expect(screen.getByText(dragHint)).toBeVisible();
+});
+
+test.each([
+  { privileges: ["queue_clear"], disabled: false, swipe: true, drag: false },
+  { privileges: ["queue_edit"], disabled: false, swipe: false, drag: true },
+  { privileges: [], disabled: false, swipe: false, drag: false },
+  { privileges: ["queue_clear", "queue_edit"], disabled: true, swipe: false, drag: false },
+])("respects gesture permissions in an empty queue ($privileges, disabled=$disabled)", ({ privileges, disabled, swipe, drag }) => {
+  render(<QueueView privileges={privileges} disabled={disabled} queue={[]} onAction={vi.fn()} />);
+  if (swipe) expect(screen.getByText(swipeHint)).toBeVisible();
+  else expect(screen.queryByText(swipeHint)).not.toBeInTheDocument();
+  if (drag) expect(screen.getByText(dragHint)).toBeVisible();
+  else expect(screen.queryByText(dragHint)).not.toBeInTheDocument();
+});
+
 function setup() {
   const onAction = vi.fn();
   const props = { privileges: ["queue_edit", "queue_clear"], queue, onAction, disabled: false };
