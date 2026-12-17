@@ -12,11 +12,10 @@ QUEUE_ITEM_ID = "utwór-ł"
 class PlayerMusicAssistant(FakeMusicAssistant):
     def _reply(self, message: dict) -> dict:
         response = super()._reply(message)
-        if message["command"] == "music/search":
-            matches = message["args"]["search_query"] == QUERY
+        if message["command"] == "music/search" and message["args"]["search_query"] == QUERY:
             response["result"]["tracks"] = [
                 {"uri": URI, "name": "Żółty liść", "artists": [ARTIST]}
-            ] if matches else []
+            ]
         return response
 
     async def _handle_command(self, ws, message: dict) -> None:

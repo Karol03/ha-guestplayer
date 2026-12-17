@@ -11,7 +11,12 @@ from app.services.ma_proxy import (
     RateLimited,
     validate_params,
 )
-from app.services.music_assistant import STATUS_CONNECTED, STATUS_UNAVAILABLE, STATUS_UNCONFIGURED
+from app.services.music_assistant import (
+    MA_COMMANDS,
+    STATUS_CONNECTED,
+    STATUS_UNAVAILABLE,
+    STATUS_UNCONFIGURED,
+)
 
 VALID_PARAMS = {
     "seek": {"position_seconds": 3}, "set_volume": {"volume": 40}, "mute": {"muted": True},
@@ -28,7 +33,7 @@ class StubClient:
 
     async def request(self, command, args=None, timeout=None):
         self.calls.append((command, args))
-        return []
+        return {} if command == MA_COMMANDS["search"] else []
 
 
 def make_proxy(status: str = STATUS_CONNECTED) -> tuple[MusicAssistantProxy, StubClient]:

@@ -479,20 +479,25 @@ class MusicAssistantProxy:
         return {"items": self._queue_view()}
 
     async def search(self, device: dict[str, Any] | None, query: str) -> dict[str, list]:
-        empty: dict[str, list] = {"tracks": [], "albums": [], "playlists": []}
+        empty: dict[str, list] = {"tracks": [], "albums": [], "playlists": [], "artists": []}
         if self.status != STATUS_CONNECTED or not has_privilege(device, "search") or not query.strip():
             return empty
         self.search_limiter.check(device["device_id"])  # raises RateLimited
-        try:
-            result = await self.client.request(
-                MA_COMMANDS["search"],
-                {"search_query": query, "media_types": ["track", "album", "playlist"], "limit": SEARCH_LIMIT})
-        except MusicAssistantError:
-            return empty
-        result = result if isinstance(result, dict) else {}
-        found = {key: [map_search_item(i) for i in result.get(key, []) if isinstance(i, dict)]
-                 for key in empty}
-        self.offer(device["device_id"], [item["uri"] for items in found.values() for item in items])
+        result = await self.client.request(
+            MA_COMMANDS["search"],
+            {"search_query": query, "media_types": ["track", "album", "playlist", "artist"],
+             "limit": SEARCH_LIMIT})
+        if not isinstance(result, dict):
+            raise MusicAssistantError("invalid music search result")
+        found = {}
+        for key in empty:
+            items = result.get(key, [])
+            if not isinstance(items, list):
+                raise MusicAssistantError("invalid music search result bucket")
+            found[key] = [map_search_item(item) for item in items if isinstance(item, dict)]
+        self.offer(device["device_id"], [
+            item["uri"] for key in ("tracks", "albums", "playlists") for item in found[key]
+        ])
         return found
 
     # URIs a device may queue

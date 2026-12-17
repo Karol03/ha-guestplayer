@@ -59,6 +59,25 @@ class FakeMusicAssistant:
         self.commands.append((command, args))
         if command in self.fail_commands:
             return {"message_id": mid, "error_code": 1, "details": "boom"}
+        if command == "music/search":
+            query = args["search_query"]
+            if query == "search failure":
+                return {"message_id": mid, "error_code": 1, "details": "upstream search rejected"}
+            artist = {"uri": "library://artist/2", "name": "Shared Name"}
+            album = {"uri": "library://album/3", "name": "Standalone Album"}
+            categorized = {
+                "mixed search": {
+                    "tracks": [{"uri": "library://track/2", "name": "Shared Name"}],
+                    "artists": [artist],
+                    "albums": [album],
+                    "playlists": [{"uri": "library://playlist/4", "name": "Guest Mix"}],
+                },
+                "artist only": {"artists": [artist]},
+                "album only": {"albums": [album]},
+                "no match": {},
+            }
+            if query in categorized:
+                return {"message_id": mid, "result": categorized[query]}
         offset = args.get("offset", 0)
         limit = args.get("limit", 500)
         results = {

@@ -5,6 +5,12 @@ export type Privilege = InvitationPrivilege;
 export type ConnectionStatus = "unconfigured" | "connecting" | "connected" | "unavailable" | "auth_failed";
 export interface QueueItem { queue_item_id: string; position: number; title: string | null; artist: string | null }
 export interface SearchItem { uri: string; title: string | null; artist: string | null }
+export interface SearchResults {
+  tracks: SearchItem[];
+  artists: SearchItem[];
+  albums: SearchItem[];
+  playlists: SearchItem[];
+}
 export interface MaState {
   connection: { status: ConnectionStatus; last_synced_at: string | null };
   player: { name: string | null; state: "playing" | "paused" | "idle"; volume: number | null; muted: boolean } | null;
@@ -17,7 +23,7 @@ export const getSession = () => apiClient<{ privileges: Privilege[] }>("/session
 export const can = (privileges: Privilege[], privilege: Privilege) => privileges.includes(privilege);
 export const getPlayerState = () => apiClient<MaState>("/player/state");
 export const searchMusic = (q: string) =>
-  apiClient<{ tracks: SearchItem[]; albums: SearchItem[]; playlists: SearchItem[] }>(`/player/search?q=${encodeURIComponent(q)}`);
+  apiClient<SearchResults>(`/player/search?q=${encodeURIComponent(q)}`);
 export const performAction = (action: string, params: Record<string, unknown> = {}) =>
   apiClient<ActionResult>("/player/actions", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, params }),

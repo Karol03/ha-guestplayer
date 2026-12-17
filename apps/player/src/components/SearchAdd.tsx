@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMessages } from "../localization/LocaleProvider";
 import { searchMusic } from "../services/playerApi";
-import type { SearchItem } from "../services/playerApi";
+import type { SearchResults } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
 import { SongList } from "./SongList";
 
@@ -11,17 +11,27 @@ interface Props {
   onAction: (action: string, params?: Record<string, unknown>) => void;
 }
 
+const categories = [
+  { key: "songs", bucket: "tracks", empty: "noSongs" },
+  { key: "artists", bucket: "artists", empty: "noArtists" },
+  { key: "playlists", bucket: "playlists", empty: "noPlaylists" },
+] as const;
+type Category = typeof categories[number]["key"];
+type SearchState = { status: "idle" | "loading" | "error" } | { status: "done"; results: SearchResults };
+
 export function SearchAdd({ canAdd, disabled, onAction }: Props) {
   const text = useMessages();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchItem[]>([]);
-  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [category, setCategory] = useState<Category>("songs");
+  const [search, setSearch] = useState<SearchState>({ status: "idle" });
   const submitSearch = useRef<(() => void) | null>(null);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const id = useId();
 
   useEffect(() => {
     const term = query.trim();
     if (!term || disabled) {
-      setStatus(current => current === "loading" ? "idle" : current);
+      setSearch(current => current.status === "loading" ? { status: "idle" } : current);
       return;
     }
 
@@ -31,15 +41,13 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
       if (pending) return;
       clearTimeout(timer);
       pending = true;
-      setStatus("loading");
-      setResults([]);
+      setSearch({ status: "loading" });
       void searchMusic(term).then(found => {
         if (!active) return;
-        setResults([...found.tracks, ...found.albums, ...found.playlists]);
-        setStatus("done");
+        setSearch({ status: "done", results: found });
       }).catch(() => {
         if (!active) return;
-        setStatus("error");
+        setSearch({ status: "error" });
       }).finally(() => {
         pending = false;
       });
@@ -53,6 +61,9 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
     };
   }, [query, disabled]);
 
+  const results = search.status === "done" ? search.results : null;
+  const hasMatches = results && categories.some(({ bucket }) => results[bucket].length > 0);
+
   return <section aria-label={canAdd ? text.addToQueue : text.searchMusic}>
     <form role="search" className="search-row" onSubmit={event => {
       event.preventDefault();
@@ -60,18 +71,47 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
     }}>
       <input type="search" enterKeyHint="search" aria-label={canAdd ? text.findMusicToQueue : text.findMusic} value={query} onChange={event => {
         setQuery(event.target.value);
-        setResults([]);
-        setStatus("idle");
+        setSearch({ status: "idle" });
       }} placeholder={text.titleOrArtist} />
     </form>
-    {status === "error" && <p role="alert" className="notice">{text.searchFailed}</p>}
-    {status === "loading" && <p role="status" className="search-loading">{text.searching}</p>}
-    {status === "done" && results.length === 0 && <p role="status" className="notice">{text.noResults}</p>}
-    {results.length > 0 && <SongList label={text.searchResults}>{results.map(item => <li className="song" key={item.uri}>
-      <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
-      {canAdd && <div className="song-actions">
-        <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
-      </div>}
-    </li>)}</SongList>}
+    {search.status === "error" && <p role="alert" className="notice">{text.searchFailed}</p>}
+    {search.status === "loading" && <p role="status" className="search-loading">{text.searching}</p>}
+    {results && <>
+      <div className="search-tabs" role="tablist" aria-label={text.searchCategories}>
+        {categories.map(({ key }, index) => <button
+          key={key} type="button" role="tab" id={`${id}-${key}-tab`} aria-controls={`${id}-${key}-panel`}
+          aria-selected={category === key} tabIndex={category === key ? 0 : -1}
+          ref={node => { tabs.current[index] = node; }}
+          onClick={() => setCategory(key)}
+          onKeyDown={event => {
+            const last = categories.length - 1;
+            let next: number;
+            switch (event.key) {
+              case "ArrowLeft": next = index === 0 ? last : index - 1; break;
+              case "ArrowRight": next = index === last ? 0 : index + 1; break;
+              case "Home": next = 0; break;
+              case "End": next = last; break;
+              default: return;
+            }
+            event.preventDefault();
+            setCategory(categories[next].key);
+            tabs.current[next]?.focus();
+          }}
+        >{text[key]}</button>)}
+      </div>
+      {categories.map(({ key, bucket, empty }) => <div
+        key={key} role="tabpanel" id={`${id}-${key}-panel`} aria-labelledby={`${id}-${key}-tab`}
+        hidden={category !== key} tabIndex={0}
+      >
+        {category === key && (results[bucket].length === 0
+          ? <p role="status" className="notice">{hasMatches ? text[empty] : text.noResults}</p>
+          : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song" key={item.uri}>
+            <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
+            {canAdd && key !== "artists" && <div className="song-actions">
+              <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
+            </div>}
+          </li>)}</SongList>)}
+      </div>)}
+    </>}
   </section>;
 }

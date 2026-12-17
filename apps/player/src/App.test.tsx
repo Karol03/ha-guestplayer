@@ -36,6 +36,14 @@ function stubApi(privileges: string[], state: unknown = maState) {
 const actions = (fetchMock: ReturnType<typeof stubApi>) => fetchMock.mock.calls
   .filter(([url]) => String(url).includes("/player/actions")).map(([, init]) => JSON.parse(String(init?.body)));
 
+const mixedResults = {
+  tracks: [{ uri: "library://track/2", title: "Shared Name", artist: "Song Credit" }],
+  artists: [{ uri: "library://artist/2", title: "Shared Name", artist: null }],
+  albums: [{ uri: "library://album/3", title: "Standalone Album", artist: null }],
+  playlists: [{ uri: "library://playlist/4", title: "Guest Mix", artist: null }],
+};
+const emptyResults = { tracks: [], albums: [], playlists: [], artists: [] };
+
 const pushState = (state: typeof maState) => act(() => sockets.at(-1)!.onmessage?.({
   data: JSON.stringify({ type: "state", ...state }),
 }));
@@ -128,7 +136,7 @@ test("keeps Polish query and metadata intact and localizes the empty search stat
     if (!url.includes("/search")) return base(url, init);
     const tracks = new URL(url, "http://localhost").searchParams.get("q") === term
       ? [{ uri: "library://track/1", title: "Zażółć gęślą jaźń", artist: "Łąki Łan" }] : [];
-    return new Response(JSON.stringify({ tracks, albums: [], playlists: [] }));
+    return Response.json({ tracks, albums: [], playlists: [], artists: [] });
   });
   render(<App initialLocale="pl" />);
   await connect();
@@ -340,7 +348,7 @@ test("search waits two seconds after the last edit and ignores a cleared query",
   fireEvent.change(input, { target: { value: "" } });
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   await act(async () => {
-    resolveSearch(new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [] })));
+    resolveSearch(Response.json({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [], artists: [] }));
     await vi.advanceTimersByTimeAsync(2000);
   });
   expect(searches()).toHaveLength(1);
@@ -374,33 +382,160 @@ test("keyboard search submits immediately and shows loading until results arrive
   expect(searches()).toHaveLength(1);
 
   await act(async () => {
-    resolveSearch(new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [] })));
+    resolveSearch(Response.json({ tracks: [{ uri: "lib://t/1", title: "Found" }], albums: [], playlists: [], artists: [] }));
   });
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Search results" })).toHaveTextContent("Found");
 });
 
+test("defaults to Songs and switches result types without another search", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? Response.json(mixedResults) : base(url, init));
+  render(<App initialLocale="en" />);
+  await connect();
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "mixed search" } });
+  fireEvent.submit(screen.getByRole("search"));
+
+  const tabs = within(await screen.findByRole("tablist", { name: "Search categories" }));
+  const [songs, artists, playlists] = tabs.getAllByRole("tab");
+  expect([songs, artists, playlists].map(tab => tab.textContent)).toEqual(["Songs", "Artists", "Playlists"]);
+  expect(songs).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel", { name: "Songs" })).toHaveTextContent("Song Credit");
+  expect(songs).toHaveAttribute("tabindex", "0");
+  songs.focus();
+  fireEvent.keyDown(songs, { key: "ArrowRight" });
+  expect(artists).toHaveFocus();
+  expect(artists).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel", { name: "Artists" })).toHaveTextContent("Shared Name");
+  expect(screen.queryByText("Song Credit")).not.toBeInTheDocument();
+
+  fireEvent.click(playlists);
+  expect(screen.getByRole("tabpanel", { name: "Playlists" })).toHaveTextContent("Guest Mix");
+  expect(screen.queryByText("Shared Name")).not.toBeInTheDocument();
+  fireEvent.keyDown(playlists, { key: "ArrowRight" });
+  expect(songs).toHaveFocus();
+  fireEvent.keyDown(songs, { key: "End" });
+  expect(playlists).toHaveFocus();
+  fireEvent.keyDown(playlists, { key: "Home" });
+  expect(songs).toHaveFocus();
+  expect(screen.queryByText("Standalone Album")).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.filter(([url]) => url.includes("/player/search"))).toHaveLength(1);
+});
+
+test("distinguishes category emptiness, overall emptiness, and failures in both languages", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (!url.includes("/player/search")) return base(url, init);
+    const query = new URL(url, "http://localhost").searchParams.get("q");
+    switch (query) {
+      case "artist only": return Response.json({ ...emptyResults, artists: mixedResults.artists });
+      case "album only": return Response.json({ ...emptyResults, albums: mixedResults.albums });
+      default: return new Response("service failure", { status: 502 });
+    }
+  });
+  render(<App initialLocale="en" />);
+  await connect();
+  const input = await screen.findByRole("searchbox");
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(screen.getByRole("search"));
+  };
+  const language = (value: string) => fireEvent.change(screen.getByRole("combobox"), { target: { value } });
+
+  submit("artist only");
+  expect(await screen.findByText("No matching songs.")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
+  language("pl");
+  expect(screen.getByRole("status")).toHaveTextContent("Brak pasujących utworów.");
+  fireEvent.click(screen.getByRole("tab", { name: "Wykonawcy" }));
+  expect(screen.getByRole("tabpanel", { name: "Wykonawcy" })).toHaveTextContent("Shared Name");
+  language("en");
+  expect(screen.getByRole("tab", { name: "Artists", selected: true })).toBeVisible();
+  expect(input).toHaveValue("artist only");
+
+  submit("album only");
+  expect(await screen.findByText("No results found.")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Artists", selected: true })).toBeVisible();
+  expect(screen.queryByText("Standalone Album")).not.toBeInTheDocument();
+  language("pl");
+  expect(screen.getByRole("status")).toHaveTextContent("Brak wyników.");
+
+  submit("search failure");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Wyszukiwanie nie powiodło się.");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText("Shared Name")).not.toBeInTheDocument();
+  language("en");
+  expect(screen.getByRole("alert")).toHaveTextContent("Search failed.");
+});
+
+test("retains Playlists and ignores an older search completed after a replacement", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  let resolveOld!: (response: Response) => void;
+  const old = new Promise<Response>(resolve => { resolveOld = resolve; });
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.endsWith("q=old")) return old;
+    if (url.endsWith("q=new")) return Response.json({
+      ...emptyResults, playlists: [{ uri: "library://playlist/new", title: "New Mix", artist: null }],
+    });
+    return url.includes("/player/search") ? Response.json(mixedResults) : base(url, init);
+  });
+  render(<App initialLocale="en" />);
+  await connect();
+  const input = await screen.findByRole("searchbox");
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(screen.getByRole("search"));
+  };
+  submit("mixed");
+  fireEvent.click(await screen.findByRole("tab", { name: "Playlists" }));
+  expect(screen.getByText("Guest Mix")).toBeVisible();
+  submit("old");
+  expect(screen.getByRole("status")).toHaveTextContent("Searching");
+  expect(screen.queryByText("Guest Mix")).not.toBeInTheDocument();
+  submit("new");
+  expect(await screen.findByText("New Mix")).toBeVisible();
+  await act(async () => { resolveOld(Response.json(mixedResults)); });
+  expect(screen.getByRole("tabpanel", { name: "Playlists" })).toHaveTextContent("New Mix");
+  expect(screen.queryByText("Guest Mix")).not.toBeInTheDocument();
+});
+
 test.each([true, false])("search results respect queue_add=%s", async canAdd => {
   const fetchMock = stubApi(canAdd ? ["search", "queue_add"] : ["search"]);
   const base = fetchMock.getMockImplementation()!;
-  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url.includes("/player/search")
-    ? new Response(JSON.stringify({ tracks: [{ uri: "lib://t/1", title: "Found", artist: null }], albums: [], playlists: [] }))
-    : base(url, init));
-  render(<App />);
+  fetchMock.mockImplementation(async (url, init) => url.includes("/player/search") ? Response.json(mixedResults) : base(url, init));
+  render(<App initialLocale="en" />);
   await connect();
   const input = await screen.findByRole("searchbox", { name: /Find music/ });
-  vi.useFakeTimers();
-  fireEvent.change(input, { target: { value: "x" } });
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  vi.useRealTimers();
-  expect(screen.getByText("Found")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Play next" })).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "mixed search" } });
+  fireEvent.submit(screen.getByRole("search"));
+  const songs = within(await screen.findByRole("tabpanel", { name: "Songs" }));
+  expect(songs.getByText("Shared Name")).toBeVisible();
+  expect(songs.queryByRole("button", { name: "Add" }) !== null).toBe(canAdd);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   if (canAdd) {
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "add_to_queue", params: { uri: "lib://t/1", mode: "end" } }));
-  } else {
-    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
+    fireEvent.click(songs.getByRole("button", { name: "Add" }));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
   }
+  fireEvent.click(screen.getByRole("tab", { name: "Artists" }));
+  const artists = within(screen.getByRole("tabpanel", { name: "Artists" }));
+  expect(artists.getByText("Shared Name")).toBeVisible();
+  expect(artists.queryByRole("button")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Playlists" }));
+  const playlists = within(screen.getByRole("tabpanel", { name: "Playlists" }));
+  expect(playlists.getByText("Guest Mix")).toBeVisible();
+  expect(playlists.queryByRole("button", { name: "Add" }) !== null).toBe(canAdd);
+  if (canAdd) {
+    fireEvent.click(playlists.getByRole("button", { name: "Add" }));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    act(() => sockets.at(-1)!.onclose?.({ code: 1006 }));
+    expect(playlists.getByRole("button", { name: "Add" })).toBeDisabled();
+  }
+  expect(actions(fetchMock)).toEqual(canAdd ? [mixedResults.tracks[0], mixedResults.playlists[0]].map(({ uri }) => ({
+    action: "add_to_queue", params: { uri, mode: "end" },
+  })) : []);
 });
 
 test.each(["queue_edit", "queue_clear"])("queue controls respect %s", async privilege => {

@@ -1,3 +1,4 @@
+import pytest
 from app.guest_app import app
 from conftest import connected_state
 from fastapi.testclient import TestClient
@@ -9,9 +10,26 @@ def test_queue_and_search_are_empty_when_denied(fake_ma, issue_access) -> None:
         connected_state(client, headers)
         assert client.get("/api/v1/player/queue", headers=headers).json() == {"items": []}
         assert client.get("/api/v1/player/search?q=x", headers=headers).json() == {
-            "tracks": [], "albums": [], "playlists": []}
+            "tracks": [], "albums": [], "playlists": [], "artists": []}
         assert client.get("/api/v1/player/queue").status_code == 401
     assert fake_ma.commands_named("music/search") == []
+
+
+def test_search_returns_artist_bucket_without_removing_albums(fake_ma, issue_access) -> None:
+    headers = issue_access(["search"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        response = client.get("/api/v1/player/search", params={"q": "mixed search"}, headers=headers)
+    assert response.status_code == 200
+    found = response.json()
+    assert found["tracks"][0]["title"] == "Shared Name"
+    assert found["artists"] == [
+        {"uri": "library://artist/2", "title": "Shared Name", "artist": None, "image_ref": None}]
+    assert found["playlists"][0]["title"] == "Guest Mix"
+    assert found["albums"][0]["title"] == "Standalone Album"
+    [args] = fake_ma.commands_named("music/search")
+    assert set(args["media_types"]) == {"track", "album", "playlist", "artist"}
+    assert args["search_query"] == "mixed search"
 
 
 def test_search_preserves_polish_input_and_metadata(fake_ma, issue_access, monkeypatch) -> None:
@@ -34,6 +52,56 @@ def test_search_preserves_polish_input_and_metadata(fake_ma, issue_access, monke
         track = response.json()["tracks"][0]
         assert (track["title"], track["artist"]) == (title, artist)
     assert [args["search_query"] for args in fake_ma.commands_named("music/search")] == [query]
+
+
+def test_search_distinguishes_upstream_failure_from_no_matches(fake_ma, issue_access) -> None:
+    headers = issue_access(["search"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        empty = client.get("/api/v1/player/search", params={"q": "no match"}, headers=headers)
+        failed = client.get("/api/v1/player/search", params={"q": "search failure"}, headers=headers)
+    assert empty.status_code == 200
+    assert empty.json() == {"tracks": [], "artists": [], "playlists": [], "albums": []}
+    assert failed.status_code == 502
+    assert failed.json() == {"error": {"code": "search_failed", "message": "music search failed"}}
+
+
+@pytest.mark.parametrize("reply", [None, {"artists": None}, {"artists": {"name": "Unexpected object"}}])
+def test_search_rejects_malformed_upstream_replies(fake_ma, issue_access, monkeypatch, reply) -> None:
+    headers = issue_access(["search"])[0]
+    original_reply = fake_ma._reply
+
+    def malformed_search_reply(message: dict) -> dict:
+        response = original_reply(message)
+        if message["command"] == "music/search":
+            response["result"] = reply
+        return response
+
+    monkeypatch.setattr(fake_ma, "_reply", malformed_search_reply)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        connected_state(client, headers)
+        result = client.get("/api/v1/player/search", params={"q": "song"}, headers=headers)
+    assert result.status_code == 502
+    assert result.json() == {"error": {"code": "search_failed", "message": "music search failed"}}
+
+
+def test_search_offers_tracks_and_playlists_but_not_artists_for_queueing(fake_ma, issue_access) -> None:
+    headers = issue_access(["search", "queue_add"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        found = client.get("/api/v1/player/search", params={"q": "mixed search"}, headers=headers).json()
+        for category in ("tracks", "playlists", "artists"):
+            result = client.post("/api/v1/player/actions", headers=headers, json={
+                "action": "add_to_queue", "params": {"uri": found[category][0]["uri"], "mode": "end"},
+            })
+            if category == "artists":
+                assert result.status_code == 422
+            else:
+                assert result.json()["applied"] is True
+    assert fake_ma.commands_named("player_queues/play_media") == [
+        {"queue_id": "p1", "media": found[category][0]["uri"], "option": "add"}
+        for category in ("tracks", "playlists")
+    ]
 
 
 def test_queue_search_and_operations(fake_ma, issue_access) -> None:

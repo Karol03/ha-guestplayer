@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.origin import require_csrf
 from app.auth.session import require_player
 from app.services.ma_proxy import PLAYER_ACTIONS, InvalidParams, RateLimited, ma_proxy
+from app.services.music_assistant import MusicAssistantError
 
 router = APIRouter(prefix="/api/v1/player", tags=["player"])
 
@@ -55,6 +56,8 @@ async def player_search(device: Device, q: str = Query("", max_length=200)) -> d
         return await ma_proxy.search(device, q)
     except RateLimited as exc:
         raise _too_many(exc) from exc
+    except MusicAssistantError as exc:
+        raise HTTPException(502, {"code": "search_failed", "message": "music search failed"}) from exc
 
 
 def _too_many(exc: RateLimited) -> HTTPException:

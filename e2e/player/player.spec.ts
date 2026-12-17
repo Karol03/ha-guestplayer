@@ -79,6 +79,49 @@ test("preserves Polish text through real HTTP search and live WebSocket updates"
   await expect(queue.getByText(artist, { exact: true })).toBeVisible();
 });
 
+test("categorizes real search results and adds a playlist without another search", async ({ context, page, baseURL }) => {
+  await context.addCookies([{ name: "gp_access", value: "e2e-noqueuevis-device-token", url: baseURL! }]);
+  await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["en-US"] }));
+  await page.setViewportSize({ width: 320, height: 568 });
+  const searches: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/v1/player/search") searches.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+  const search = page.getByRole("searchbox");
+  await search.fill("mixed search");
+  await search.press("Enter");
+
+  await expect(page.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "Songs" }).getByText("Shared Name")).toBeVisible();
+  await page.getByRole("tab", { name: "Songs" }).press("ArrowRight");
+  const artists = page.getByRole("tabpanel", { name: "Artists" });
+  await expect(artists.getByText("Shared Name")).toBeVisible();
+  await expect(artists.getByRole("button")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Playlists" }).click();
+  const playlists = page.getByRole("tabpanel", { name: "Playlists" });
+  await expect(playlists.getByText("Guest Mix")).toBeVisible();
+  await expect(page.getByText("Standalone Album")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === "/api/v1/player/actions"),
+    playlists.getByRole("button", { name: "Add" }).click(),
+  ]);
+  expect(response.request().postDataJSON()).toEqual({
+    action: "add_to_queue", params: { uri: "library://playlist/4", mode: "end" },
+  });
+  expect(await response.json()).toMatchObject({ applied: true });
+  expect(searches).toHaveLength(1);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+  await search.fill("mixed search");
+  await search.press("Enter");
+  await expect(page.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
+});
+
 test("player page is not available without an access token", async ({ page }) => {
   const response = await page.goto("/");
   expect(response?.status()).toBe(404);
