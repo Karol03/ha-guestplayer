@@ -5,9 +5,7 @@ const paths = {
   pause: "M6 1h7v30H6ZM19 1h7v30h-7Z",
   stop: "M6 6h20v20H6Z",
   volume: "M2 11h6l9-8v26l-9-8H2Z",
-  up: "M6 19 16 9l10 10-3 3-7-7-7 7Z",
-  down: "M6 13 16 23l10-10-3-3-7 7-7-7Z",
-  remove: "m8 5 8 8 8-8 3 3-8 8 8 8-3 3-8-8-8 8-3-3 8-8-8-8Z",
+  grip: "M5 8h22v2H5ZM5 15h22v2H5ZM5 22h22v2H5Z",
   add: "M14 5h4v9h9v4h-9v9h-4v-9H5v-4h9Z",
 };
 

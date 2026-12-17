@@ -163,23 +163,41 @@ test.each([true, false])("search results respect queue_add=%s", async canAdd => 
   fireEvent.change(await screen.findByRole("searchbox", { name: /Find music/ }), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   await screen.findByText("Found");
+  expect(screen.queryByRole("button", { name: "Play next" })).not.toBeInTheDocument();
   if (canAdd) {
-    fireEvent.click(screen.getByRole("button", { name: "Play next" }));
-    await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "add_to_queue", params: { uri: "lib://t/1", mode: "next" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(actions(fetchMock)).toContainEqual({ action: "add_to_queue", params: { uri: "lib://t/1", mode: "end" } }));
   } else {
-    expect(screen.queryByRole("button", { name: /^(Add|Play next)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   }
 });
 
 test.each(["queue_edit", "queue_clear"])("queue controls respect %s", async privilege => {
-  stubApi(["queue_visibility", "track_navigation", privilege]);
+  const fetchMock = stubApi(["queue_visibility", "track_navigation", privilege], {
+    ...maState, queue: [...maState.queue, { queue_item_id: "b", position: 1, title: "Two", artist: null }],
+  });
   render(<App />);
   await connect();
   const queue = within(await screen.findByLabelText("Queue"));
-  const allowed = privilege === "queue_edit" ? ["Up", "Down"] : ["Remove", "Clear queue"];
-  const denied = privilege === "queue_edit" ? ["Remove", "Clear queue"] : ["Up", "Down"];
-  for (const name of allowed) expect(queue.getByRole("button", { name })).toBeInTheDocument();
-  for (const name of [...denied, "Play"]) expect(queue.queryByRole("button", { name })).not.toBeInTheDocument();
+  for (const name of ["Up", "Down", "Remove", "Play"]) expect(queue.queryByRole("button", { name })).not.toBeInTheDocument();
+  const grip = queue.queryByRole("button", { name: "Reorder One" });
+  const clear = queue.queryByRole("button", { name: "Clear queue" });
+  if (privilege === "queue_edit") {
+    expect(grip).toBeEnabled();
+    expect(clear).not.toBeInTheDocument();
+    fireEvent.keyDown(grip!, { key: "ArrowUp" });
+    fireEvent.keyDown(grip!, { key: "Delete" });
+    fireEvent.keyDown(grip!, { key: "ArrowDown" });
+    expect(actions(fetchMock)).toEqual([{ action: "move_item", params: { queue_item_id: "a", new_position: 1 } }]);
+  } else {
+    expect(grip).not.toBeInTheDocument();
+    expect(clear).toBeEnabled();
+    const [row] = queue.getAllByRole("listitem");
+    fireEvent.keyDown(row, { key: "ArrowDown" });
+    fireEvent.keyDown(row, { key: "Delete" });
+    expect(actions(fetchMock)).toEqual([{ action: "remove_item", params: { queue_item_id: "a" } }]);
+  }
+  await waitFor(() => expect(actions(fetchMock)).toHaveLength(1));
 });
 
 test("a failed search shows an error", async () => {

@@ -27,7 +27,6 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
       <div className="song-text"><b>{item.title || "Unknown title"}</b>{item.artist && <span>{item.artist}</span>}</div>
       {canAdd && <div className="song-actions">
         <button className="add" aria-label="Add" disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "end" })}><PlayerIcon name="add" /></button>
-        <button disabled={disabled} onClick={() => onAction("add_to_queue", { uri: item.uri, mode: "next" })}>Play next</button>
       </div>}
     </li>)}</SongList>}
   </section>;

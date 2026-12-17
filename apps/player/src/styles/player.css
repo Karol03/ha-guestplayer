@@ -135,6 +135,27 @@
 .song-actions { display: flex; align-items: center; }
 .song-actions :focus-visible { outline-offset: -3px; }
 .song-actions .add, .player .clear-queue, .player .notice { color: var(--red); }
+.queue .songs { overflow-x: clip; }
+.queue .songs.scrollable { overflow-x: hidden; }
+.queue .queue-hint { margin: 8px 0; font: .9rem/1.4 system-ui, sans-serif; }
+.queue .song:focus-visible, .queue .queue-grip:focus-visible { outline-offset: -3px; }
+.queue .swipeable {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.queue .queue-grip:not(:disabled) {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.queue .moving .queue-grip { cursor: grabbing; }
+.queue .moving { box-shadow: inset 3px 0 var(--red); }
+.queue .armed { color: var(--red); }
+@media (prefers-reduced-motion: no-preference) {
+  .queue .swipeable:not(.swiping) { transition: transform .16s ease-out; }
+}
 .player .clear-queue { margin-top: 4px; text-decoration: underline; text-underline-offset: 4px; }
 .player .notice { margin-top: 12px; }
 .player .banner {
