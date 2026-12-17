@@ -9,18 +9,19 @@ def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, 
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 9
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 10
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert not tables & {"collection", "playback", "source", "refresh_state"}
         columns = {row[1] for row in db.execute("PRAGMA table_info(configuration)")}
         assert "guestplayer_hostname" not in columns and "public_player_enabled" in columns
+        assert "device_summary" in {row[1] for row in db.execute("PRAGMA table_info(devices)")}
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_devices_token_hash'"
         ).fetchone()[0] == "idx_devices_token_hash"
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 9
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 10
 
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:
@@ -28,7 +29,7 @@ def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monke
     core.run_migrations()
     with core.connect() as db:
         db.execute("DROP INDEX idx_devices_token_hash")
-        for column in ("token_hash", "token_issued_at", "last_seen_at"):
+        for column in ("token_hash", "token_issued_at", "last_seen_at", "device_summary"):
             db.execute(f"ALTER TABLE devices DROP COLUMN {column}")
         db.execute("INSERT INTO devices(id,name,key,active,created_at) VALUES('d','Old','k',1,'now')")
         db.execute("UPDATE schema_version SET version=3")
@@ -105,3 +106,31 @@ def test_migration_0009_updates_existing_invitations_and_devices(tmp_path: Path,
     assert set(device["privileges"]) == {
         "playback_control", "track_navigation", "seek", "search", "queue_add", "queue_edit", "queue_clear",
     }
+
+
+def test_migration_0010_preserves_existing_invited_device(tmp_path: Path, monkeypatch) -> None:
+    from app.auth.session import identify
+    from app.services.access_tokens import hash_token
+    from conftest import create_invitation_row
+
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    stamp = "2026-12-17T09:05:00+00:00"
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:9])
+        core.run_migrations()
+        with core.connect() as db:
+            invitation_id, _ = create_invitation_row(db, ["volume"])
+            db.execute(
+                "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
+                "VALUES('d','Guest','key',?,1,?,?)",
+                (invitation_id, stamp, hash_token("device-token")),
+            )
+
+    core.run_migrations()
+    with core.connect() as db:
+        row = db.execute(
+            "SELECT name, key, invitation_id, created_at, device_summary FROM devices WHERE id='d'"
+        ).fetchone()
+        assert tuple(row) == ("Guest", "key", invitation_id, stamp, None)
+    device = identify("device-token")
+    assert device is not None and device["device_id"] == "d"

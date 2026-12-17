@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import re
+import json
 import secrets
 import time
 from collections import defaultdict, deque
+from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import uuid4
 
-DEVICE_NAME_MAX = 64
-UNKNOWN_DEVICE = "Unknown device"
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+from app.services.device_summary import DeviceSummary
 
 
 def generate_token() -> str:
@@ -23,11 +22,6 @@ def hash_token(token: str) -> str:
 
 def generate_device_key() -> str:
     return secrets.token_hex(4)
-
-
-def sanitize_device_name(user_agent: str | None) -> str:
-    cleaned = _CONTROL_CHARS.sub("", user_agent or "").strip()[:DEVICE_NAME_MAX].strip()
-    return cleaned or UNKNOWN_DEVICE
 
 
 class FailureLimiter:
@@ -78,7 +72,7 @@ class FailureLimiter:
 redemption_limiter = FailureLimiter()
 
 
-def redeem_invitation(db, invitation_token: str, user_agent: str | None,
+def redeem_invitation(db, invitation_token: str, summary: DeviceSummary,
                       current: datetime | None = None) -> tuple[str, int] | None:
     """Atomically consume one use and register a device.
 
@@ -108,9 +102,9 @@ def redeem_invitation(db, invitation_token: str, user_agent: str | None,
             return None
         db.execute(
             "INSERT INTO devices(id, name, key, invitation_id, active, created_at, "
-            "token_hash, token_issued_at) VALUES(?,?,?,?,1,?,?,?)",
-            (str(uuid4()), sanitize_device_name(user_agent), generate_device_key(),
-             invitation["id"], stamp, hash_token(token), stamp),
+            "token_hash, token_issued_at, device_summary) VALUES(?,?,?,?,1,?,?,?,?)",
+            (str(uuid4()), summary.model or "Unknown", generate_device_key(),
+             invitation["id"], stamp, hash_token(token), stamp, json.dumps(asdict(summary))),
         )
         db.commit()
     except Exception:

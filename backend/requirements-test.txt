@@ -50,6 +50,12 @@ h11==0.16.0 \
     #   -c requirements.txt
     #   httpcore
     #   uvicorn
+http-sfv==0.9.9 \
+    --hash=sha256:5feed51c90e9a1dc797701662d044d936923cf0027255c75452b8240e33d6c82 \
+    --hash=sha256:e132dc9bef990832bc01824f5fa9d4efc7d0f4271e4b227db35c8ef38540c739
+    # via
+    #   -c requirements.txt
+    #   guestplayer-backend (pyproject.toml)
 httpcore==1.0.9 \
     --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55 \
     --hash=sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8
@@ -463,6 +469,7 @@ typing-extensions==4.16.0 \
     #   -c requirements.txt
     #   anyio
     #   fastapi
+    #   http-sfv
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core

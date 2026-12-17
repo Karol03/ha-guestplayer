@@ -17,7 +17,8 @@ def verify_access_token(db, raw_token: str | None) -> dict[str, Any] | None:
     if not raw_token or not public_player_enabled(db):
         return None
     row = db.execute(
-        "SELECT d.id AS device_id, d.name AS name, d.last_seen_at AS last_seen_at, "
+        "SELECT d.id AS device_id, d.last_seen_at AS last_seen_at, "
+        "CASE WHEN d.device_summary IS NULL THEN d.name ELSE 'Unknown device' END AS name, "
         "i.id AS invitation_id, i.start_at AS start_at, i.end_at AS end_at "
         "FROM devices d JOIN invitations i ON i.id = d.invitation_id "
         "WHERE d.token_hash=? AND d.active=1 AND i.active=1",

@@ -40,6 +40,7 @@ test("fragment links redeem in the browser without exposing tokens in admin list
       headers: {
         ...await route.request().allHeaders(),
         "user-agent": "Redaction Tablet",
+        "sec-ch-ua-model": '"Reported Model"',
         "X-Forwarded-Proto": "https",
       },
       maxRedirects: 0,
@@ -60,7 +61,8 @@ test("fragment links redeem in the browser without exposing tokens in admin list
   const devices = await request.get(`${ADMIN_URL}/api/v1/admin/devices`, { headers: admin });
   const invitations = await request.get(`${ADMIN_URL}/api/v1/admin/invitations`, { headers: admin });
   const devicesBody = await devices.text();
-  expect(devicesBody).toContain("Redaction Tablet");
+  expect(devicesBody).toContain("Reported Model");
+  expect(devicesBody).not.toContain("Redaction Tablet");
   for (const body of [devicesBody, await invitations.text()]) {
     expect(body).not.toContain(accessToken);
     expect(body).not.toContain("e2e-active-token");

@@ -20,6 +20,7 @@ from app.api.origin import is_same_site
 from app.auth.session import COOKIE_NAME, identify, public_player_enabled
 from app.core import connect
 from app.services.access_tokens import hash_token, redeem_invitation, redemption_limiter
+from app.services.device_summary import summarize_device
 
 router = APIRouter(tags=["invitation"])
 
@@ -48,6 +49,7 @@ _PAGE = (
     f"<script>{_SCRIPT}</script></body></html>"
 )
 _PAGE_HEADERS = {
+    "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform-Version, Sec-CH-UA-Full-Version-List",
     "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin",
     "Content-Security-Policy": (
@@ -89,7 +91,7 @@ def _redeem(request: Request, invitation_token: str, success: Response) -> Respo
         device = identify(request.cookies.get(COOKIE_NAME))
         if invitation_token and _same_invitation(db, invitation_token, device):
             return success
-        result = redeem_invitation(db, invitation_token, request.headers.get("user-agent")) \
+        result = redeem_invitation(db, invitation_token, summarize_device(request.headers)) \
             if invitation_token else None
     finally:
         db.close()

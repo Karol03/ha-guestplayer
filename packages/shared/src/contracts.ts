@@ -24,6 +24,14 @@ export type InvitationPrivilege =
   | "queue_edit"
   | "queue_clear";
 
+export interface DeviceSummary {
+  model: string | null;
+  system: string | null;
+  system_version: string | null;
+  browser: string | null;
+  browser_version: string | null;
+}
+
 export interface AdminDevice {
   id: string;
   name: string;
@@ -31,6 +39,7 @@ export interface AdminDevice {
   invitation_id: string | null;
   active: boolean;
   created_at: string;
+  device_summary: DeviceSummary | null;
   deactivated_at?: string | null;
 }
 

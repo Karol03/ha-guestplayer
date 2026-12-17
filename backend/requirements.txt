@@ -27,6 +27,10 @@ h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
     # via uvicorn
+http-sfv==0.9.9 \
+    --hash=sha256:5feed51c90e9a1dc797701662d044d936923cf0027255c75452b8240e33d6c82 \
+    --hash=sha256:e132dc9bef990832bc01824f5fa9d4efc7d0f4271e4b227db35c8ef38540c739
+    # via guestplayer-backend (pyproject.toml)
 httptools==0.9.0 \
     --hash=sha256:02bc5b3dcb6394b9d825fd62a7bfa0b2943063a3c89abc4492ad45e334a20eb5 \
     --hash=sha256:050f7ab098121873c8f13e35857f97ab60a76185c8302bde9a384939bb7c3b96 \
@@ -396,6 +400,7 @@ typing-extensions==4.16.0 \
     # via
     #   anyio
     #   fastapi
+    #   http-sfv
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core

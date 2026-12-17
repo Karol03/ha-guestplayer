@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from app import core, guest_app
 from app.services.access_tokens import redemption_limiter
@@ -24,11 +26,33 @@ def test_successful_redemption_sets_hardened_cookie_and_registers_device(make_in
         device = db.execute(
             "SELECT name, token_hash FROM devices WHERE invitation_id=?", (invitation_id,)
         ).fetchone()
-        assert device["name"] == "TestAgent/1.0"
+        assert device["name"] == "Unknown"
         assert device["token_hash"] and device["token_hash"] != access
         assert db.execute(
             "SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)
         ).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("model", ['"192.0.2.12"', '"Mozilla/5.0 (X11; Linux x86_64)"'])
+def test_non_model_hint_is_not_stored_and_does_not_block_join(make_invitation, model) -> None:
+    invitation_id, token = make_invitation(["volume"])
+    with TestClient(guest_app.app, base_url="https://testserver") as client:
+        response = _redeem(client, token, headers={
+            "Sec-CH-UA-Model": model,
+            "Sec-CH-UA-Platform": '"Android"',
+            "Sec-CH-UA": '"Google Chrome";v="131"',
+        })
+        assert response.status_code == 204
+        assert client.get("/api/v1/session").status_code == 200
+    with core.connect() as db:
+        device = db.execute(
+            "SELECT name, device_summary FROM devices WHERE invitation_id=?", (invitation_id,)
+        ).fetchone()
+        assert device["name"] == "Unknown"
+        assert json.loads(device["device_summary"]) == {
+            "model": None, "system": "Android", "system_version": None,
+            "browser": "Chrome", "browser_version": "131",
+        }
 
 
 def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
@@ -46,6 +70,8 @@ def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
         db.execute("UPDATE invitations SET usage_count=1 WHERE id=?", (exhausted_id,))
     cases["exhausted"] = exhausted
 
+    with core.connect() as db:
+        before = db.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
     with TestClient(guest_app.app, base_url="https://testserver") as client:
         bodies = set()
         for token in cases.values():
@@ -54,6 +80,8 @@ def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
             assert "set-cookie" not in response.headers
             bodies.add(response.text)
         assert len(bodies) == 1
+    with core.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == before
 
 
 def test_repeated_failures_are_rate_limited(make_invitation) -> None:
@@ -71,13 +99,21 @@ def test_redeeming_again_with_valid_cookie_does_not_consume_use(make_invitation)
     invitation_id, token = make_invitation(usage_limit=2)
     other_id, other = make_invitation()
     with TestClient(guest_app.app, base_url="https://testserver") as client:
-        first = _redeem(client, token)
+        first = _redeem(client, token, headers={"Sec-CH-UA-Model": '"Pixel 8"'})
         cookie = {"Cookie": f"gp_access={first.cookies['gp_access']}"}
-        again = _redeem(client, token, headers=cookie)
+        with core.connect() as db:
+            initial = db.execute(
+                "SELECT created_at, device_summary FROM devices WHERE invitation_id=?", (invitation_id,)
+            ).fetchone()
+        again = _redeem(client, token, headers={**cookie, "Sec-CH-UA-Model": '"Other model"'})
         assert again.status_code == 204 and "set-cookie" not in again.headers
         different = _redeem(client, other, headers=cookie)
         assert different.status_code == 204 and "set-cookie" in different.headers
     with core.connect() as db:
+        rows = db.execute(
+            "SELECT name, created_at, device_summary FROM devices WHERE invitation_id=?", (invitation_id,)
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [("Pixel 8", *initial)]
         assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (other_id,)).fetchone()[0] == 1
 
@@ -128,6 +164,11 @@ def test_fragment_link_page_never_needs_the_token_in_the_url(make_invitation) ->
         assert "location.hash" in page.text
         assert page.headers["referrer-policy"] == "same-origin"
         assert "script-src 'sha256-" in page.headers["content-security-policy"]
+        assert page.headers["cache-control"] == "no-store"
+        assert set(page.headers["accept-ch"].split(", ")) == {
+            "Sec-CH-UA-Model", "Sec-CH-UA-Platform-Version", "Sec-CH-UA-Full-Version-List",
+        }
+        assert "critical-ch" not in page.headers
         assert "set-cookie" not in page.headers
 
 

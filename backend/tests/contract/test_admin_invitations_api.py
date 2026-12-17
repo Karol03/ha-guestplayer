@@ -45,6 +45,7 @@ def test_device_list_and_deactivation_are_admin_only(tmp_path, monkeypatch) -> N
         listed = client.get("/api/v1/admin/devices", headers=_headers())
         assert listed.status_code == 200
         assert listed.json()["items"][0]["name"] == "Living room"
+        assert listed.json()["items"][0]["device_summary"] is None
         assert client.post(
             "/api/v1/admin/devices/device-1/deactivate",
             headers=_headers(),
@@ -161,7 +162,10 @@ def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, mo
         exhausted = guest.post("/invitation", json=body, headers=headers)
         assert exhausted.status_code == 404
         device = client.get("/api/v1/admin/devices", headers=_headers()).json()["items"][0]
-        assert device["name"] == "Kitchen tablet"
+        assert device["name"] == "Unknown"
+        assert device["device_summary"] == dict.fromkeys(
+            ("model", "system", "system_version", "browser", "browser_version")
+        )
         assert "token_hash" not in device
         assert guest.get("/api/v1/session", headers=cookie).status_code == 200
         client.post(f"/api/v1/admin/devices/{device['id']}/deactivate", headers=_headers())

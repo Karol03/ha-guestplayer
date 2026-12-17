@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import secrets
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
@@ -54,13 +55,14 @@ def _privileges(db, invitation_id: str) -> list[str]:
 
 def list_devices(db) -> list[dict[str, Any]]:
     rows = db.execute(
-        "SELECT id, name, key, invitation_id, active, created_at, deactivated_at "
+        "SELECT id, name, key, invitation_id, active, created_at, deactivated_at, device_summary "
         "FROM devices ORDER BY name, id"
     ).fetchall()
     return [
         {
             **dict(row),
             "active": bool(row["active"]),
+            "device_summary": json.loads(row["device_summary"]) if row["device_summary"] is not None else None,
         }
         for row in rows
     ]

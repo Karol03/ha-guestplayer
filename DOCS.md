@@ -10,6 +10,16 @@ The add-on has two parts:
 - **Guest player**: port `8000`, meant to be published on the internet, for example through a
   Cloudflare Tunnel. Everything on it requires an access token from an invitation.
 
+## Recognizing invited devices
+
+The admin panel's **Devices** list shows a new device's reported model on the first Name line and
+its operating system and browser, with available versions, on the second. If the browser does not
+provide a model, the first line says **Unknown**. Guests can still join normally.
+
+**Joined** shows when the device first used the invitation, in your browser's local time
+(`HH:MM dd-mm-yyyy`). Reopening the link from the same registered session does not change it.
+Older devices keep their existing labels. Use **Key** to distinguish devices with identical names.
+
 ## Configuration
 
 After changing any option, restart the add-on.

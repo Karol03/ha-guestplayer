@@ -45,6 +45,58 @@ test("admin can deactivate a device and access is denied afterward", async ({ pa
   expect(response.status()).toBe(401);
 });
 
+test('devices with the same reported model remain separately manageable', async ({ page, request }) => {
+  const origin = 'https://127.0.0.1:8000';
+  const created = await request.post(`${ADMIN_URL}/api/v1/admin/invitations`, {
+    headers: {
+      'X-HA-Verified-User': 'admin',
+      'X-HA-Verified-Source': 'supervisor',
+      'X-GuestPlayer-CSRF': '1',
+    },
+    data: {
+      start_at: new Date(Date.now() - 60000).toISOString(),
+      end_at: new Date(Date.now() + 600000).toISOString(),
+      usage_limit: 2,
+      privileges: ['volume'],
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { token } = await created.json();
+  const sessions = [];
+  for (let i = 0; i < 2; i++) {
+    const redeemed = await request.post('/invitation', {
+      headers: {
+        Cookie: '',
+        Origin: origin,
+        'X-Forwarded-Proto': 'https',
+        'Sec-CH-UA-Model': '"Pixel 8"',
+        'Sec-CH-UA-Platform': '"Android"',
+        'Sec-CH-UA-Platform-Version': '"15.0.0"',
+        'Sec-CH-UA-Full-Version-List': '"Google Chrome";v="131.0.6778.81"',
+      },
+      data: { token },
+    });
+    expect(redeemed.status()).toBe(204);
+    sessions.push(redeemed.headers()['set-cookie'].split(';')[0]);
+  }
+  await page.goto(`${ADMIN_URL}/admin/`);
+  const rows = page.getByRole('row').filter({ hasText: 'Pixel 8' });
+  await expect(rows).toHaveCount(2);
+  const keys = await rows.locator('code').allTextContents();
+  expect(new Set(keys).size).toBe(2);
+  const row = rows.filter({ hasText: keys[0] });
+  await expect(row.getByText('Android 15 · Chrome 131.0.6778.81')).toBeVisible();
+  await expect(row.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
+  page.once('dialog', (dialog) => void dialog.accept());
+  await row.getByRole('button', { name: 'Deactivate' }).click();
+  await expect(row.getByRole('cell', { name: 'Inactive' })).toBeVisible();
+  await expect(rows.filter({ hasText: keys[1] }).getByRole('cell', { name: 'Active' })).toBeVisible();
+  const statuses = await Promise.all(sessions.map(async (cookie) =>
+    (await request.get('/api/v1/session', { headers: { Cookie: cookie } })).status(),
+  ));
+  expect(statuses.sort()).toEqual([200, 401]);
+});
+
 test("admin can review invitation states and remove active and full invitations", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
   const invitationSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Invitations" }) });

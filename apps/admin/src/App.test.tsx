@@ -19,12 +19,81 @@ test("renders device empty state and confirms deactivation", () => {
     invitation_id: null,
     active: true,
     created_at: "2026-12-16T20:00:00Z",
+    device_summary: null,
   };
   const { rerender } = render(<DeviceList devices={[]} onDeactivate={onDeactivate} busyId={null} />);
   expect(screen.getByText("No devices are registered.")).toBeInTheDocument();
   rerender(<DeviceList devices={[device]} onDeactivate={onDeactivate} busyId={null} />);
+  expect(screen.getAllByRole('cell', { name: '—' })).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
   expect(onDeactivate).toHaveBeenCalledWith(device);
+});
+
+test("shows the model and versions on separate lines and the original local join time", () => {
+  const device = {
+    id: 'device-1',
+    name: 'Pixel 8',
+    key: 'key-1',
+    invitation_id: 'invitation-1',
+    active: true,
+    created_at: new Date(2026, 11, 17, 0, 5).toISOString(),
+    device_summary: {
+      model: 'Pixel 8',
+      system: 'Android',
+      system_version: '15',
+      browser: 'Chrome',
+      browser_version: '131.0.6778.81',
+    },
+  };
+  render(<DeviceList devices={[device]} onDeactivate={vi.fn()} busyId={null} />);
+  const details = screen.getByText('Android 15 · Chrome 131.0.6778.81');
+  expect(details.previousElementSibling).toHaveTextContent('Pixel 8');
+  expect(screen.getByRole('columnheader', { name: 'Joined' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: '00:05 17-12-2026' })).toBeVisible();
+});
+
+test('keeps recognizable details, legacy labels, and valid historical join times', () => {
+  const base = {
+    name: 'Legacy label',
+    invitation_id: 'invitation-1',
+    active: true,
+    created_at: new Date(2026, 0, 2, 9, 5).toISOString(),
+    device_summary: null,
+  };
+  render(
+    <DeviceList
+      devices={[
+        { ...base, id: 'legacy', key: 'legacy-key' },
+        { ...base, id: 'invalid', key: 'invalid-key', created_at: '2026-01-02T09:05:00' },
+        {
+          ...base,
+          id: 'partial',
+          key: 'partial-key',
+          device_summary: {
+            model: null, system: 'iOS', system_version: null,
+            browser: 'Safari', browser_version: '18.2',
+          },
+        },
+        {
+          ...base,
+          id: 'unknown',
+          key: 'unknown-key',
+          created_at: '2026-02-30T09:05:00Z',
+          device_summary: {
+            model: null, system: null, system_version: null,
+            browser: null, browser_version: null,
+          },
+        },
+      ]}
+      onDeactivate={vi.fn()}
+      busyId={null}
+    />,
+  );
+  expect(screen.getAllByRole('cell', { name: 'Legacy label' })).toHaveLength(2);
+  expect(screen.getAllByRole('cell', { name: '09:05 02-01-2026' })).toHaveLength(2);
+  expect(screen.getAllByRole('cell', { name: '—' })).toHaveLength(2);
+  expect(screen.getByText('iOS · Safari 18.2').previousElementSibling).toHaveTextContent('Unknown');
+  expect(screen.getByText('Unknown · Unknown').previousElementSibling).toHaveTextContent('Unknown');
 });
 
 test("renders invitation status and usage", () => {
