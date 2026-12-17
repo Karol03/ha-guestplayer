@@ -1,7 +1,6 @@
 import type { Locale } from "./locale";
 
 const en = {
-  language: "Player language",
   loading: "Loading player...",
   accessEnded: "Your access has ended. Ask the host for a new invitation link.",
   invitationRequired: "You need an active invitation to use the player. Ask the host for access.",
@@ -56,7 +55,6 @@ const en = {
 };
 
 const pl: typeof en = {
-  language: "Język odtwarzacza",
   loading: "Wczytywanie odtwarzacza...",
   accessEnded: "Twój dostęp wygasł. Poproś gospodarza o nowy link z zaproszeniem.",
   invitationRequired: "Aby korzystać z odtwarzacza, potrzebujesz aktywnego zaproszenia. Poproś gospodarza o dostęp.",

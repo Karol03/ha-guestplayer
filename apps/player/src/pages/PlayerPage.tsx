@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { LanguageSelector } from "../components/LanguageSelector";
 import { NowPlaying } from "../components/NowPlaying";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueView } from "../components/QueueView";
@@ -80,14 +79,12 @@ export function PlayerPage() {
   }
 
   if (accessEnded || session === "none") return <main className="player">
-    <LanguageSelector />
     <p role="alert">{accessEnded ? text.accessEnded : text.invitationRequired}</p>
   </main>;
   const online = socketUp && ma?.connection.status === "connected";
   const disabled = !online;
   const onAction = (name: string, params?: Record<string, unknown>) => void action(name, params);
   return <main className="player">
-    <LanguageSelector />
     {session === "loading" && <p role="status">{text.loading}</p>}
     {!socketUp && session === "ok" && <p role="status" className="banner">{text.offline}</p>}
     {error && <p role="alert" className="banner">{text[error]}</p>}

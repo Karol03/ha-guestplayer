@@ -58,7 +58,7 @@ As a guest, I want to keep adding songs and playlists from search when my invita
 - Identically named matches of different types appear in their respective categories; a shared title does not determine the category.
 - A query with only standalone album matches is treated as having no supported matches.
 - When the guest clears the query or replaces it before a search completes, old results do not appear for the cleared or replacement query.
-- When switching between Polish and English, category labels and feedback follow the active language, without changing the query, selected category, or returned media names.
+- Category labels and feedback use the player language detected at page load. Localization does not change the query, selected category, or returned media names.
 
 ## Requirements *(mandatory)*
 

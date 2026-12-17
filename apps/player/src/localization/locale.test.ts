@@ -1,24 +1,22 @@
 import { getInitialLocale, resolveLocale } from "./locale";
 
 test.each([
-  [["fr-FR", "pl-PL", "en-US"], "fr-FR", null, "pl"],
-  [["en-GB", "pl"], "en-GB", null, "en"],
-  [[], "PL-pl", null, "pl"],
-  [["fr-FR"], "pl", null, "en"],
-  [[], undefined, null, "en"],
-  [["en"], "en", "pl", "pl"],
-  [["pl"], "pl", "invalid", "pl"],
-] as const)("resolves ranked languages %j, browser language %s and saved choice %s", (languages, language, saved, expected) => {
-  expect(resolveLocale(languages, language, saved)).toBe(expected);
+  [["fr-FR", "pl-PL", "en-US"], "fr-FR", "pl"],
+  [["en-GB", "pl"], "en-GB", "en"],
+  [[], "PL-pl", "pl"],
+  [undefined, "pl-PL", "pl"],
+  [["fr-FR"], "pl", "en"],
+  [[], undefined, "en"],
+] as const)("resolves ranked languages %j and browser language %s to %s", (languages, language, expected) => {
+  expect(resolveLocale(languages, language)).toBe(expected);
 });
 
-test("uses browser preferences when storage is blocked", () => {
-  const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-    throw new DOMException("Storage blocked", "SecurityError");
-  });
+test("detects the browser language without consulting storage", () => {
+  const storage = vi.spyOn(window, "localStorage", "get");
   const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["pl-PL"]);
   try {
     expect(getInitialLocale()).toBe("pl");
+    expect(storage).not.toHaveBeenCalled();
   } finally {
     storage.mockRestore();
     languages.mockRestore();

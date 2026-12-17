@@ -69,62 +69,34 @@ test("shows the access-ended state when the API answers 401", async () => {
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Your access has ended"));
 });
 
-test("switches language in place and remembers the choice when reopening the player", async () => {
-  let saved: string | null = null;
-  vi.stubGlobal("localStorage", { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } });
-  const fetchMock = stubApi(ALL);
-  const { unmount } = render(<App initialLocale="en" />);
-  await connect();
-  const search = await screen.findByRole("searchbox");
-  fireEvent.change(search, { target: { value: "Zażółć" } });
-  const selector = screen.getByRole("combobox", { name: "Player language" });
-  selector.focus();
-  const callsBefore = fetchMock.mock.calls.length;
-  fireEvent.change(selector, { target: { value: "pl" } });
-
-  expect(selector).toHaveFocus();
-  expect(document.documentElement).toHaveAttribute("lang", "pl");
-  expect(screen.getByRole("searchbox", { name: "Znajdź muzykę do dodania do kolejki" })).toBe(search);
-  expect(search).toHaveValue("Zażółć");
-  expect(screen.getByLabelText("Kolejka")).toHaveTextContent("One");
-  expect(screen.getByRole("button", { name: "Wstrzymaj" })).toBeEnabled();
-  expect(sockets).toHaveLength(1);
-  expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
-
-  unmount();
-  await act(async () => { render(<App />); });
-  expect(screen.getByRole("combobox", { name: "Język odtwarzacza" })).toHaveValue("pl");
-});
-
-test("switches the access-ended screen even when saving is blocked", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
-  const setItem = vi.fn(() => {
-    throw new DOMException("Storage blocked", "QuotaExceededError");
-  });
-  vi.stubGlobal("localStorage", { setItem });
-  render(<App initialLocale="en" />);
+test.each([
+  [401, "Twój dostęp wygasł"],
+  [404, "Aby korzystać z odtwarzacza, potrzebujesz aktywnego zaproszenia."],
+])("localizes access feedback without a selector when the session returns %i", async (status, message) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+  vi.stubGlobal("navigator", { languages: ["pl-PL"] });
+  render(<App />);
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Your access has ended");
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "pl" } });
-  expect(alert).toHaveTextContent("Twój dostęp wygasł");
+  expect(alert).toHaveTextContent(message);
+  expect(document.documentElement).toHaveAttribute("lang", "pl");
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-  expect(setItem).toHaveBeenCalledOnce();
 });
 
-test("relocalizes a visible action error without exposing service text", async () => {
+test.each([
+  ["en", "Pause", "Playback is unavailable. Please try again."],
+  ["pl", "Wstrzymaj", "Odtwarzanie jest niedostępne. Spróbuj ponownie."],
+] as const)("localizes action errors in %s without exposing service text", async (locale, pause, message) => {
   const fetchMock = stubApi(ALL);
   const base = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url, init) => url.includes("/actions")
     ? new Response(JSON.stringify({ applied: false, status: "unavailable", message: "Internal service detail" }))
     : base(url, init));
-  vi.stubGlobal("localStorage", {});
-  render(<App initialLocale="en" />);
+  render(<App initialLocale={locale} />);
   await connect();
-  fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+  fireEvent.click(await screen.findByRole("button", { name: pause }));
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Playback is unavailable. Please try again.");
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "pl" } });
-  expect(alert).toHaveTextContent("Odtwarzanie jest niedostępne. Spróbuj ponownie.");
+  expect(alert).toHaveTextContent(message);
   expect(alert).not.toHaveTextContent("Internal service detail");
 });
 
@@ -423,7 +395,12 @@ test("defaults to Songs and switches result types without another search", async
   expect(fetchMock.mock.calls.filter(([url]) => url.includes("/player/search"))).toHaveLength(1);
 });
 
-test("distinguishes category emptiness, overall emptiness, and failures in both languages", async () => {
+test.each([
+  ["en", "Songs", "Artists", "No matching songs.", "No results found.", "Search failed."],
+  ["pl", "Utwory", "Wykonawcy", "Brak pasujących utworów.", "Brak wyników.", "Wyszukiwanie nie powiodło się."],
+] as const)("distinguishes category emptiness, overall emptiness, and failures in %s", async (
+  locale, songs, artists, noSongs, noResults, failure,
+) => {
   const fetchMock = stubApi(["search"]);
   const base = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url, init) => {
@@ -435,39 +412,29 @@ test("distinguishes category emptiness, overall emptiness, and failures in both 
       default: return new Response("service failure", { status: 502 });
     }
   });
-  render(<App initialLocale="en" />);
+  render(<App initialLocale={locale} />);
   await connect();
   const input = await screen.findByRole("searchbox");
   const submit = (value: string) => {
     fireEvent.change(input, { target: { value } });
     fireEvent.submit(screen.getByRole("search"));
   };
-  const language = (value: string) => fireEvent.change(screen.getByRole("combobox"), { target: { value } });
-
   submit("artist only");
-  expect(await screen.findByText("No matching songs.")).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
-  language("pl");
-  expect(screen.getByRole("status")).toHaveTextContent("Brak pasujących utworów.");
-  fireEvent.click(screen.getByRole("tab", { name: "Wykonawcy" }));
-  expect(screen.getByRole("tabpanel", { name: "Wykonawcy" })).toHaveTextContent("Shared Name");
-  language("en");
-  expect(screen.getByRole("tab", { name: "Artists", selected: true })).toBeVisible();
+  expect(await screen.findByText(noSongs)).toBeVisible();
+  expect(screen.getByRole("tab", { name: songs, selected: true })).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: artists }));
+  expect(screen.getByRole("tabpanel", { name: artists })).toHaveTextContent("Shared Name");
   expect(input).toHaveValue("artist only");
 
   submit("album only");
-  expect(await screen.findByText("No results found.")).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Artists", selected: true })).toBeVisible();
+  expect(await screen.findByText(noResults)).toBeVisible();
+  expect(screen.getByRole("tab", { name: artists, selected: true })).toBeVisible();
   expect(screen.queryByText("Standalone Album")).not.toBeInTheDocument();
-  language("pl");
-  expect(screen.getByRole("status")).toHaveTextContent("Brak wyników.");
 
   submit("search failure");
-  expect(await screen.findByRole("alert")).toHaveTextContent("Wyszukiwanie nie powiodło się.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(failure);
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.queryByText("Shared Name")).not.toBeInTheDocument();
-  language("en");
-  expect(screen.getByRole("alert")).toHaveTextContent("Search failed.");
 });
 
 test("retains Playlists and ignores an older search completed after a replacement", async () => {

@@ -2,9 +2,9 @@
 
 ## Player interface
 
-- On the first rendered player screen, a valid saved `pl` or `en` choice wins. Otherwise choose the first supported language from the browser list, matching regional variants, or English if none matches. Use the single browser language when the ranked list is absent or empty.
-- A keyboard-operable selector offers **Polski** and **English** anywhere the player shell is open. An explicit choice updates visible and accessible text and the document language in place, persists when storage is available, and does not reload, reconnect, submit another query, or change session state.
-- Player labels, placeholders, and feedback use the selected language. Display status-specific local messages when possible and a generic local message otherwise. Do not display raw service errors. Leave media metadata and user-entered text as provided.
+- At page load, use the first supported language from `navigator.languages`, matching regional variants of Polish and English. Use `navigator.language` when the ranked list is absent or empty. Fall back to English if the applicable preferences contain no supported language.
+- Set `<html lang>` before the first player render. The detected language stays fixed for the life of the page. No player state exposes a language selector; the player neither reads nor writes a saved choice, and legacy values are ignored.
+- Player labels, placeholders, and feedback use the detected language. Display status-specific local messages when possible and a generic local message otherwise. Do not display raw service errors. Leave media metadata and user-entered text as provided.
 
 ## Existing transport interfaces
 

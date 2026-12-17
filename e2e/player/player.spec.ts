@@ -23,21 +23,24 @@ for (const { languages, lang, loading, volume } of [
   });
 }
 
-test("switches by keyboard and remembers Polish without overflowing on mobile", async ({ context, page, baseURL }) => {
+test("ignores a saved language on load and reload without overflowing on mobile", async ({ context, page, baseURL }) => {
   await context.addCookies([{ name: "gp_access", value: "e2e-full-device-token", url: baseURL! }]);
-  await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["en-US"] }));
+  await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["pl-PL"] }));
+  await page.route("**/locale-test-setup", route => route.fulfill({ contentType: "text/html", body: "" }));
+  await page.goto("/locale-test-setup");
+  await page.evaluate(() => localStorage.setItem("guestplayer.locale", "en"));
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
-  const selector = page.getByRole("combobox");
-  await selector.press("ArrowDown");
-  await expect(page.locator("html")).toHaveAttribute("lang", "pl", { timeout: 1000 });
+  await expect(page.locator("html")).toHaveAttribute("lang", "pl");
   await expect(page.getByRole("slider", { name: "Głośność odtwarzacza" })).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
   await page.reload();
-  await expect(selector).toHaveValue("pl");
-  await selector.selectOption("en");
-  await expect(page.getByRole("slider", { name: "Player volume" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "pl");
+  await expect(page.getByRole("slider", { name: "Głośność odtwarzacza" })).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("guestplayer.locale"))).toBe("en");
 });
 
 test("preserves Polish text through real HTTP search and live WebSocket updates", async ({ context, page, baseURL }) => {
