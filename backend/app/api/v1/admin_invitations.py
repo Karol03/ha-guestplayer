@@ -16,6 +16,7 @@ from app.services.invitations import (
     create_invitation,
     deactivate_device,
     deactivate_invitation,
+    delete_invitation,
     list_devices,
     list_invitations,
 )
@@ -52,6 +53,12 @@ def get_invitations() -> dict:
 def post_deactivate_invitation(invitation_id: str) -> dict[str, str]:
     with connect() as db:
         return deactivate_invitation(db, invitation_id)
+
+
+@router.delete("/invitations/{invitation_id}", dependencies=[Depends(admin_access)])
+def delete_admin_invitation(invitation_id: str) -> dict[str, str]:
+    with connect() as db:
+        return delete_invitation(db, invitation_id)
 
 
 @router.post("/invitations", dependencies=[Depends(admin_access)])

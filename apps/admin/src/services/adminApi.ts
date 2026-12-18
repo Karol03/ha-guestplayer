@@ -19,6 +19,10 @@ export const deactivateInvitation = (id: string) => apiClient<{ status: string; 
   `/invitations/${encodeURIComponent(id)}/deactivate`,
   { method: "POST" },
 );
+export const deleteInvitation = (id: string) => apiClient<{ status: string; invitation_id: string }>(
+  `/invitations/${encodeURIComponent(id)}`,
+  { method: "DELETE" },
+);
 export const createInvitation = (body: InvitationCreateRequest) => apiClient<InvitationCreateResponse>(
   "/invitations",
   {

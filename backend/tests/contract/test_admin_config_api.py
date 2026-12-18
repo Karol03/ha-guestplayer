@@ -42,6 +42,7 @@ def test_admin_requires_verified_id_and_admin_group(header, value, status) -> No
     ("POST", "/backup"),
     ("POST", "/invitations"),
     ("POST", "/invitations/invitation-id/deactivate"),
+    ("DELETE", "/invitations/invitation-id"),
     ("POST", "/devices/device-id/deactivate"),
 ])
 def test_admin_mutations_require_csrf_header(method, path) -> None:

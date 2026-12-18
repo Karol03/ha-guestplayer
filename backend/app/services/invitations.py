@@ -101,14 +101,34 @@ def list_invitations(db, current: datetime) -> list[dict[str, Any]]:
     ]
 
 
+_NO_JOINED_DEVICES = "NOT EXISTS (SELECT 1 FROM devices WHERE invitation_id=invitations.id)"
+
+
 def deactivate_invitation(db, invitation_id: str) -> dict[str, str]:
-    if not _delete_invitations(db, "id=?", (invitation_id,)):
+    # Acquire the write lock before checking device membership, serializing with redemption.
+    updated = db.execute(
+        "UPDATE invitations SET active=0, deactivated_at=COALESCE(deactivated_at, ?) WHERE id=?",
+        (_iso(datetime.now(UTC)), invitation_id),
+    )
+    if not updated.rowcount:
         raise HTTPException(404, "invitation not found")
+    db.execute(f"DELETE FROM invitations WHERE id=? AND {_NO_JOINED_DEVICES}", (invitation_id,))
     return {"status": "deactivated", "invitation_id": invitation_id}
 
 
+def delete_invitation(db, invitation_id: str) -> dict[str, str]:
+    if not _delete_invitations(db, "id=?", (invitation_id,)):
+        raise HTTPException(404, "invitation not found")
+    return {"status": "deleted", "invitation_id": invitation_id}
+
+
 def purge_invitations(db, current: datetime) -> None:
-    _delete_invitations(db, "active=0 OR end_at<=?", (_iso(current),))
+    _delete_invitations(
+        db,
+        "(active=1 AND end_at<=?) "
+        f"OR (active=0 AND (deactivated_at IS NULL OR {_NO_JOINED_DEVICES}))",
+        (_iso(current),),
+    )
 
 
 def _delete_invitations(db, condition: str, params: tuple[str, ...]) -> int:

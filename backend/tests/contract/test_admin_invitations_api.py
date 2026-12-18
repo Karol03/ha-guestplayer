@@ -32,6 +32,7 @@ def test_admin_invitation_routes_require_ingress_identity(tmp_path, monkeypatch)
     with TestClient(admin_app.app) as client:
         assert client.get("/api/v1/admin/devices").status_code == 401
         assert client.get("/api/v1/admin/invitations").status_code == 401
+        assert client.delete("/api/v1/admin/invitations/unknown").status_code == 401
         denied = client.get("http://testserver//api/v1/admin/config")
         assert denied.status_code == 401
         assert denied.headers["cache-control"] == "private, no-store"
@@ -129,11 +130,11 @@ def test_full_invitation_deletion_removes_invitation_and_its_device_tokens(tmp_p
         )
     with TestClient(admin_app.app) as client, TestClient(guest_app.app) as guest:
         assert guest.get("/api/v1/session", headers=headers).status_code == 200
-        result = client.post(
-            f"/api/v1/admin/invitations/{invitation_id}/deactivate",
+        result = client.delete(
+            f"/api/v1/admin/invitations/{invitation_id}",
             headers=_headers(),
         )
-        assert result.json() == {"status": "deactivated", "invitation_id": invitation_id}
+        assert result.json() == {"status": "deleted", "invitation_id": invitation_id}
         assert guest.get("/api/v1/session", headers=headers).status_code == 401
         assert guest.get("/api/v1/session", headers=other_headers).status_code == 200
         invitations = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"]
@@ -144,6 +145,68 @@ def test_full_invitation_deletion_removes_invitation_and_its_device_tokens(tmp_p
         assert db.execute("SELECT id FROM invitations WHERE id=?", (invitation_id,)).fetchone() is None
         assert db.execute("SELECT id FROM devices WHERE id IN (?, 'second-device')", (device_id,)).fetchall() == []
         assert db.execute("SELECT * FROM invitation_privileges WHERE invitation_id=?", (invitation_id,)).fetchall() == []
+
+
+def test_deactivation_preserves_devices_and_access_but_blocks_new_joins(
+    tmp_path, monkeypatch, make_invitation, issue_access,
+) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    invitation_id, token = make_invitation(["volume"], usage_limit=3)
+    other_headers, _, _ = issue_access()
+    path = f"/api/v1/admin/invitations/{invitation_id}"
+    with (
+        TestClient(admin_app.app) as admin,
+        TestClient(guest_app.app, base_url="https://testserver") as guest,
+    ):
+        origin = {"Origin": "https://testserver"}
+        cookies = []
+        for index in range(2):
+            redeemed = guest.post("/invitation", json={"token": token}, headers=origin)
+            assert redeemed.status_code == 204
+            cookies.append({"Cookie": f"gp_access={redeemed.cookies['gp_access']}"})
+            guest.cookies.clear()
+            if index == 0:
+                devices = admin.get("/api/v1/admin/devices", headers=_headers()).json()["items"]
+                inactive_device = next(device["id"] for device in devices if device["invitation_id"] == invitation_id)
+        response = admin.post(f"/api/v1/admin/devices/{inactive_device}/deactivate", headers=_headers())
+        assert response.status_code == 200
+
+        assert admin.post(f"{path}/deactivate", headers=_headers()).json() == {
+            "status": "deactivated", "invitation_id": invitation_id,
+        }
+        assert guest.post("/invitation", json={"token": token}, headers=origin).status_code == 404
+        items = admin.get("/api/v1/admin/invitations", headers=_headers()).json()["items"]
+        retained = next(item for item in items if item["id"] == invitation_id)
+        assert (retained["status"], retained["usage_count"], retained["privileges"]) == ("inactive", 2, ["volume"])
+        assert retained["deactivated_at"]
+        devices = admin.get("/api/v1/admin/devices", headers=_headers()).json()["items"]
+        assert sorted(device["active"] for device in devices if device["invitation_id"] == invitation_id) == [False, True]
+        assert guest.get("/api/v1/session", headers=cookies[0]).status_code == 401
+        session = guest.get("/api/v1/session", headers=cookies[1])
+        assert session.status_code == 200
+        assert session.json()["privileges"] == ["volume"]
+        assert guest.get("/api/v1/session", headers=other_headers).status_code == 200
+
+        with core.connect() as db:
+            db.execute("UPDATE invitations SET end_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), invitation_id))
+        assert guest.get("/api/v1/session", headers=cookies[1]).status_code == 401
+        assert admin.delete(path, headers=_headers()).status_code == 200
+        assert admin.delete(path, headers=_headers()).status_code == 404
+        items = admin.get("/api/v1/admin/invitations", headers=_headers()).json()["items"]
+        assert all(item["id"] != invitation_id for item in items)
+        devices = admin.get("/api/v1/admin/devices", headers=_headers()).json()["items"]
+        assert all(device["invitation_id"] != invitation_id for device in devices)
+
+
+def test_deactivation_removes_invitation_without_devices(tmp_path, monkeypatch, make_invitation) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    invitation_id, _ = make_invitation(["volume"])
+    with TestClient(admin_app.app) as admin:
+        path = f"/api/v1/admin/invitations/{invitation_id}/deactivate"
+        assert admin.post(path, headers=_headers()).status_code == 200
+        assert admin.get("/api/v1/admin/invitations", headers=_headers()).json()["items"] == []
+        assert admin.post(path, headers=_headers()).status_code == 404
 
 
 def test_redeemed_device_is_listed_and_deactivated_device_is_denied(tmp_path, monkeypatch) -> None:

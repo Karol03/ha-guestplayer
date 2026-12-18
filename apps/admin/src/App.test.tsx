@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AdminInvitation } from "@guestplayer/shared";
 import { DeviceList } from "./components/DeviceList";
 import { InvitationGenerator } from "./components/InvitationGenerator";
 import { InvitationList } from "./components/InvitationList";
@@ -110,10 +111,11 @@ test("renders invitation status and usage", () => {
         created_at: "2026-12-16T20:00:00Z",
       }]}
       onDeactivate={vi.fn()}
+      onDelete={vi.fn()}
       busyId={null}
     />,
   );
-  expect(screen.getByText("inactive")).toBeInTheDocument();
+  expect(screen.getByText("Inactive")).toBeInTheDocument();
   expect(screen.getByText("2 / 2")).toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
@@ -130,10 +132,48 @@ test("offers deletion for an invitation that has not started", () => {
     privileges: [],
     created_at: new Date(now).toISOString(),
   };
-  const onDeactivate = vi.fn();
-  render(<InvitationList invitations={[invitation]} onDeactivate={onDeactivate} busyId={null} />);
+  const onDelete = vi.fn();
+  render(<InvitationList invitations={[invitation]} onDeactivate={vi.fn()} onDelete={onDelete} busyId={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  expect(onDeactivate).toHaveBeenCalledWith(invitation);
+  expect(onDelete).toHaveBeenCalledWith(invitation);
+});
+
+test("deactivates without deleting, then offers only confirmed deletion", async () => {
+  const invitation: AdminInvitation = {
+    id: "invitation-1",
+    status: "active",
+    start_at: new Date(Date.now() - 86400000).toISOString(),
+    end_at: new Date(Date.now() + 86400000).toISOString(),
+    usage_count: 1,
+    usage_limit: 2,
+    privileges: ["volume"],
+    created_at: new Date().toISOString(),
+  };
+  let items = [invitation];
+  const adminFetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/config")) return Response.json({ configuration: { public_player_enabled: true } });
+    if (url.endsWith("/invitations")) return Response.json({ items });
+    if (url.endsWith("/invitations/invitation-1/deactivate") && init?.method === "POST") {
+      items = [{ ...invitation, status: "inactive", deactivated_at: new Date().toISOString() }];
+    }
+    if (url.endsWith("/invitations/invitation-1") && init?.method === "DELETE") items = [];
+    return Response.json({ items: [] });
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.stubGlobal("fetch", adminFetch);
+  try {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("Stop new devices from joining"));
+    expect(await screen.findByText("Inactive")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Deactivate" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("Permanently delete"));
+    expect(await screen.findByText("No invitations are available.")).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+    confirm.mockRestore();
+  }
 });
 
 test("generates an invitation starting now when the selected start is in the past", async () => {

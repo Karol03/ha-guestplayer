@@ -7,6 +7,7 @@ import {
   createInvitation,
   deactivateDevice,
   deactivateInvitation,
+  deleteInvitation,
   getDevices,
   getConfig,
   getInvitations,
@@ -55,14 +56,18 @@ export function App() {
       setBusyId(null);
     }
   }
-  async function handleInvitationDeactivate(invitation: AdminInvitation) {
-    if (!window.confirm("Deactivate and permanently delete this invitation and all devices that joined through it?")) return;
+  async function handleInvitationAction(invitation: AdminInvitation, action: "deactivate" | "delete") {
+    const deleting = action === "delete";
+    if (!window.confirm(deleting
+      ? "Permanently delete this invitation and all devices that joined through it?"
+      : "Stop new devices from joining through this invitation? Existing devices keep access until expiry or revocation. An invitation with no devices is removed.",
+    )) return;
     setBusyId(invitation.id);
     try {
-      await deactivateInvitation(invitation.id);
+      await (deleting ? deleteInvitation : deactivateInvitation)(invitation.id);
       await load();
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "Invitation deactivation failed.");
+      setMessage(cause instanceof Error ? cause.message : deleting ? "Invitation deletion failed." : "Invitation deactivation failed.");
     } finally {
       setBusyId(null);
     }
@@ -82,7 +87,7 @@ export function App() {
       {loading && <p role="status">Loading administration...</p>}
       {loadError && <p className="error" role="alert">{loadError}</p>}
       <section><h2>Devices</h2><DeviceList devices={devices} onDeactivate={(device) => void handleDeviceDeactivate(device)} busyId={busyId} /></section>
-      <section><h2>Invitations</h2><InvitationList invitations={invitations} onDeactivate={(invitation) => void handleInvitationDeactivate(invitation)} busyId={busyId} /></section>
+      <section><h2>Invitations</h2><InvitationList invitations={invitations} onDeactivate={(invitation) => void handleInvitationAction(invitation, "deactivate")} onDelete={(invitation) => void handleInvitationAction(invitation, "delete")} busyId={busyId} /></section>
       <section><h2>Generate invitation</h2><InvitationGenerator onGenerate={async (body) => {
         const result = await createInvitation(body);
         await load();

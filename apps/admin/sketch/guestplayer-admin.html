@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GuestPlayer Admin</title>
+    <link rel="stylesheet" href="./guestplayer-admin.css">
+    <script src="./guestplayer-admin.js" defer></script>
+</head>
+<body>
+    <div id="gp-admin-minimal">
+        <header class="gp-header">
+            <div class="gp-mark">
+                <i data-lucide="audio-lines" aria-hidden="true"></i>
+            </div>
+            <div>
+                <div class="gp-brand">GuestPlayer</div>
+                <div class="gp-sub">Administration</div>
+            </div>
+            <button type="button" class="gp-health-button" id="gp-health" aria-label="Health check">
+                <i data-lucide="activity" aria-hidden="true"></i>
+                <span id="gp-health-dot" class="gp-health-dot" aria-hidden="true"></span>
+            </button>
+        </header>
+
+        <main class="gp-main">
+            <div class="gp-groups" id="gp-groups" aria-label="Invitations"></div>
+        </main>
+
+        <footer class="gp-footer">
+            <div class="gp-footer-card">
+                <div class="gp-footer-icon">
+                    <i data-lucide="headphones" aria-hidden="true"></i>
+                </div>
+                <div>
+                    <div class="gp-footer-title">Guest player</div>
+                    <div class="gp-footer-detail" id="gp-switch-text">Guests can use the player</div>
+                </div>
+                <button type="button" class="gp-switch" id="gp-toggle"
+                    role="switch" aria-checked="true" aria-label="Guest player enabled"></button>
+            </div>
+        </footer>
+
+        <dialog id="gp-dialog" aria-labelledby="gp-dialog-title">
+            <div class="gp-dialog-head">
+                <h2 id="gp-dialog-title"></h2>
+                <button type="button" class="gp-icon-btn" id="gp-close" aria-label="Close dialog">
+                    <i data-lucide="x" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div id="gp-dialog-content"></div>
+        </dialog>
+    </div>
+</body>
+</html>

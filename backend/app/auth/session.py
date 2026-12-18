@@ -24,7 +24,7 @@ def verify_access_token(db, raw_token: str | None) -> dict[str, Any] | None:
         "CASE WHEN d.device_summary IS NULL THEN d.name ELSE 'Unknown device' END AS name, "
         "i.id AS invitation_id, i.start_at AS start_at, i.end_at AS end_at "
         "FROM devices d JOIN invitations i ON i.id = d.invitation_id "
-        "WHERE d.token_hash=? AND d.active=1 AND i.active=1",
+        "WHERE d.token_hash=? AND d.active=1 AND (i.active=1 OR i.deactivated_at IS NOT NULL)",
         (hash_token(raw_token),),
     ).fetchone()
     if not row:

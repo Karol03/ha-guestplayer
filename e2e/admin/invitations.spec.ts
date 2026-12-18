@@ -101,7 +101,7 @@ test('devices with the same reported model remain separately manageable', async 
   expect(statuses.sort()).toEqual([200, 401]);
 });
 
-test("admin can review invitation states and remove active and full invitations", async ({ page }) => {
+test("admin can deactivate and delete a used invitation and directly delete a full invitation", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
   const invitationSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Invitations" }) });
   const exhaustedRow = invitationSection.getByRole("row").filter({ hasText: "1 / 1" });
@@ -115,6 +115,10 @@ test("admin can review invitation states and remove active and full invitations"
   await expect(deviceRow).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await activeRow.getByRole("button", { name: "Deactivate" }).click();
+  await expect(activeRow.getByRole("cell", { name: "Inactive", exact: true })).toBeVisible();
+  await expect(deviceRow).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await activeRow.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(activeRow).toHaveCount(0);
   await expect(deviceRow).toHaveCount(0);
   const exhaustedDevice = page.getByRole("row", { name: /E2E Exhausted Device/ });

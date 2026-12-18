@@ -3,10 +3,11 @@ import type { AdminInvitation } from "@guestplayer/shared";
 interface InvitationListProps {
   invitations: AdminInvitation[];
   onDeactivate: (invitation: AdminInvitation) => void;
+  onDelete: (invitation: AdminInvitation) => void;
   busyId: string | null;
 }
 
-export function InvitationList({ invitations, onDeactivate, busyId }: InvitationListProps) {
+export function InvitationList({ invitations, onDeactivate, onDelete, busyId }: InvitationListProps) {
   if (invitations.length === 0) {
     return <p role="status">No invitations are available.</p>;
   }
@@ -24,17 +25,17 @@ export function InvitationList({ invitations, onDeactivate, busyId }: Invitation
             const busy = busyId === invitation.id;
             return (
               <tr key={invitation.id}>
-                <td><span className={`status status-${invitation.status}`}>{full ? "Full" : invitation.status}</span></td>
+                <td><span className={`status status-${invitation.status}`}>{full ? "Full" : active ? "Active" : "Inactive"}</span></td>
                 <td>{start.toLocaleString()}</td>
                 <td>{new Date(invitation.end_at).toLocaleString()}</td>
                 <td>{invitation.usage_count} / {invitation.usage_limit}</td>
                 <td>{invitation.privileges.length ? invitation.privileges.join(", ") : "None"}</td>
                 <td>
-                  {(active || full || start.getTime() > now) && (
+                  {(active || full || invitation.deactivated_at || start.getTime() > now) && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => onDeactivate(invitation)}
+                      onClick={() => (active ? onDeactivate : onDelete)(invitation)}
                     >
                       {active ? (busy ? "Deactivating…" : "Deactivate") : (busy ? "Deleting…" : "Delete")}
                     </button>
