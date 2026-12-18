@@ -247,7 +247,9 @@ test("keeps invitation deactivation distinct from deletion and refresh errors di
   const opener = await screen.findByRole("button", { name: "Deactivate invitation: invitation-1" });
   const dialog = () => within(screen.getByRole("dialog"));
   fireEvent.click(opener);
-  expect(dialog().getByText(/Existing devices keep access/)).toBeVisible();
+  const deactivationDialog = screen.getByRole("dialog", { name: "Deactivate invitation?" });
+  expect(within(deactivationDialog).getByText(/^Stop new devices from joining.*Existing devices keep access/)).toBeVisible();
+  expect(deactivationDialog).not.toHaveTextContent("invitation-1");
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(fetchAdmin.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);

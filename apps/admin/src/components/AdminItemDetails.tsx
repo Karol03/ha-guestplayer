@@ -47,7 +47,7 @@ export function AccessConfirmation({ action, target, pending, error, onCancel, o
     "delete-invitation": "Are you sure you want to delete this invitation?",
   };
   return <>
-    {action !== "delete-invitation" && <p><strong>{target}</strong></p>}
+    {action === "deactivate-device" && <p><strong>{target}</strong></p>}
     <p>{consequences[action]}</p>
     {error && <p className="error" role="alert">{error}</p>}
     {pending && <p role="status">Saving access change...</p>}
