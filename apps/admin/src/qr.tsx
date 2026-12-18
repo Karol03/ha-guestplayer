@@ -47,10 +47,10 @@ function InvitationPage() {
       const context = await fetch(`${endpoint.href}/context`, {
         mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store", signal,
       });
-      if (!context.ok) throw new Error("Open this page through GuestPlayer Ingress as an authorized administrator.");
+      if (!context.ok) throw new Error("Open this page through GuestPlayer Ingress as an authorized Home Assistant user.");
       const data = await context.json() as { user_id?: unknown };
       if (typeof data.user_id !== "string" || !data.user_id) {
-        throw new Error("Could not verify the GuestPlayer administrator.");
+        throw new Error("Could not verify the Home Assistant user.");
       }
       signal.throwIfAborted();
       const invitation = await postFastInvitation(endpoint, data.user_id, signal);

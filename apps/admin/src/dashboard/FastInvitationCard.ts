@@ -49,8 +49,9 @@ export class FastInvitationCard extends HTMLElement {
   }
 
   set hass(hass: DashboardHass | undefined) {
-    const userId = hass?.connected && hass.user?.is_admin && hass.user.id ? hass.user.id : undefined;
-    if (userId !== this.#userId || hass?.connection !== this.#hass?.connection) this.#clear();
+    const userId = hass?.connected ? hass.user?.id || undefined : undefined;
+    if (userId !== this.#userId || hass?.connection !== this.#hass?.connection ||
+        hass?.user?.is_admin !== this.#hass?.user?.is_admin) this.#clear();
     this.#hass = hass;
     this.#userId = userId;
     this.#updateAvailability();
@@ -87,7 +88,7 @@ export class FastInvitationCard extends HTMLElement {
     if (!this.isConnected) return;
     if (!this.#addonSlug) this.#status.textContent = "Configure the full GuestPlayer add-on slug.";
     else if (!this.#userId) {
-      this.#status.textContent = "Connect to Home Assistant as an administrator to generate invitations.";
+      this.#status.textContent = "Sign in to Home Assistant to generate invitations.";
     }
   }
 

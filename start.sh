@@ -35,6 +35,7 @@ fi
 
 # Home Assistant writes the add-on options to /data/options.json; export them for the backend.
 OPTIONS_FILE="${GUESTPLAYER_OPTIONS_FILE:-/data/options.json}"
+admin_only=1
 if [ "$OPTIONS_FILE" = /data/options.json ]; then
     require_regular_file "$OPTIONS_FILE"
     if [ -f "$OPTIONS_FILE" ]; then
@@ -45,6 +46,9 @@ fi
 if [ -f "$OPTIONS_FILE" ]; then
     eval "$(python3 - "$OPTIONS_FILE" <<'PY'
 import json, shlex, sys
+
+from app.auth.admin_mode import admin_only_option
+
 mapping = {
     "ma_url": "GUESTPLAYER_MA_URL",
     "ma_token": "GUESTPLAYER_MA_TOKEN",
@@ -53,6 +57,7 @@ mapping = {
 }
 with open(sys.argv[1], encoding="utf-8") as handle:
     options = json.load(handle)
+print(f"admin_only={int(admin_only_option(options))}")
 for key, env in mapping.items():
     value = options.get(key)
     if isinstance(value, str) and value.strip():
@@ -148,7 +153,7 @@ unset SUPERVISOR_TOKEN
 PLAYER_PID=$!
 
 # Admin app: HA ingress only; it never needs the Music Assistant credentials.
-"${without_ma[@]}" GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" \
+"${without_ma[@]}" GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" GUESTPLAYER_ADMIN_ONLY="$admin_only" \
     "${admin[@]}" uvicorn app.admin_app:app --host 127.0.0.1 --port 9001 &
 ADMIN_PID=$!
 

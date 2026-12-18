@@ -27,6 +27,34 @@ def _headers() -> dict[str, str]:
     }
 
 
+def test_delegated_member_can_generate_and_manage_invitations(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", "0")
+    headers = {
+        **_headers(),
+        "X-HA-Verified-User": "member",
+        "X-HA-Verified-Groups": "system-users",
+        "X-GuestPlayer-Expected-User": "member",
+    }
+    base = "/api/v1/admin"
+    with TestClient(admin_app.app, headers=headers) as client, \
+            TestClient(guest_app.app, base_url="https://testserver") as guest:
+        assert client.put(f"{base}/config", json={"fast_invitation": {
+            "enabled": True, "settings": {"lifetime_minutes": 15, "usage_limit": 2, "privileges": ["volume"]},
+        }}).status_code == 200
+        assert client.get(f"{base}/invitations/fast/context").status_code == 200
+        created = client.post(f"{base}/invitations/fast", json={})
+        assert created.status_code == 200
+        invitation_id = created.json()["invitation"]["id"]
+        assert guest.post("/invitation", json={"token": created.json()["token"]},
+                          headers={"Origin": "https://testserver"}).status_code == 204
+        device_id = client.get(f"{base}/devices").json()["items"][0]["id"]
+        assert client.post(f"{base}/devices/{device_id}/deactivate").status_code == 200
+        assert guest.get("/api/v1/session").status_code == 401
+        assert client.get(f"{base}/invitations").json()["items"][0]["id"] == invitation_id
+        assert client.post(f"{base}/invitations/{invitation_id}/deactivate").status_code == 200
+
+
 def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitations(tmp_path, monkeypatch) -> None:
     _authorized_database(tmp_path, monkeypatch)
     headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}

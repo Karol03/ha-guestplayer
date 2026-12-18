@@ -3,12 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { getByRole, waitFor } from "@testing-library/dom";
 import * as qr from "../services/invitationQr";
 import type { FastInvitationCard } from "./FastInvitationCard";
+import type { DashboardHass } from "./ingressClient";
 import "./FastInvitationCard";
 
 const slug = "local_guestplayer";
 const ingress = "/api/hassio_ingress/fake-ingress";
 const session = "fake-session";
 const user = { id: "operator-1", is_admin: true };
+const legacyInfo = { type: "supervisor/api", endpoint: `/addons/${slug}/info`, method: "get" };
+const legacySession = { type: "supervisor/api", endpoint: "/ingress/session", method: "post" };
 const expires = "2026-12-18T11:00:00Z";
 const link = (token: string) => `https://guest.example.test/invitation#token=${token}`;
 const success = (token: string) => new Response(JSON.stringify({
@@ -18,7 +21,7 @@ const success = (token: string) => new Response(JSON.stringify({
 }), { status: 200 });
 
 function setup() {
-  const callWS = vi.fn(async ({ type }: {type: string; slug: string}): Promise<unknown> =>
+  const callWS = vi.fn<DashboardHass["callWS"]>(async ({ type }) =>
     type === "supervisor/ingress/info" ? { slug, ingress_url: `${ingress}/admin/` } : { session });
   const request = vi.fn<typeof fetch>().mockResolvedValue(success("fake-first"));
   vi.stubGlobal("fetch", request);
@@ -94,6 +97,44 @@ it("keeps the fresh link if the browser cannot display the QR image", async () =
   expect(getByRole(root, "status").textContent).toMatch(/could not render.*copy/i);
 });
 
+it("lets GuestPlayer authorize a signed-in non-admin and clears the result on role change", async () => {
+  const { card, hass, button, textbox, request } = setup();
+  card.hass = { ...hass, user: { ...user, is_admin: false } };
+  expect(button().disabled).toBe(false);
+  button().click();
+  await waitFor(() => expect(textbox()?.value).toBe(link("fake-first")));
+  expect(request).toHaveBeenCalledTimes(1);
+  card.hass = hass;
+  expect(textbox()).toBeNull();
+});
+
+it("creates one invitation for a signed-in user on the legacy Home Assistant ingress protocol", async () => {
+  const cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
+  const { card, hass, callWS, request, button, textbox } = setup();
+  card.hass = { ...hass, user: { ...user, is_admin: false } };
+  callWS.mockRejectedValueOnce({ code: "unknown_command" })
+    .mockResolvedValueOnce({ slug, ingress_url: `${ingress}/admin/` })
+    .mockRejectedValueOnce({ code: "unknown_command" })
+    .mockResolvedValueOnce({ session });
+
+  button().click();
+  await waitFor(() => expect(textbox()?.value).toBe(link("fake-first")));
+  expect(callWS.mock.calls.flat()).toEqual([
+    { type: "supervisor/ingress/info", slug },
+    legacyInfo,
+    { type: "supervisor/ingress/session", slug },
+    legacySession,
+  ]);
+  expect(cookie).toHaveBeenCalledTimes(1);
+  expect(cookie).toHaveBeenCalledWith(`ingress_session=${session};Path=/api/hassio_ingress/;SameSite=Strict;Secure`);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(cookie.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[0]);
+  expect(request).toHaveBeenCalledWith(`${location.origin}${ingress}/api/v1/admin/invitations/fast`, expect.objectContaining({
+    method: "POST",
+    headers: expect.objectContaining({ "X-GuestPlayer-Expected-User": user.id }),
+  }));
+});
+
 it("uses the underlying authenticated connection when Home Assistant logs callWS responses", async () => {
   const { card, hass, callWS, request, button } = setup();
   const sendMessagePromise = vi.fn(callWS.getMockImplementation()!);
@@ -124,7 +165,7 @@ it.each([
 
 it.each([
   ["unauthorized", /access denied/i],
-  ["unknown_command", /check the add-on/i],
+  ["unknown_error", /check the add-on/i],
 ] as const)("does not POST when a fresh ingress session fails (%s)", async (code, message) => {
   const cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
   const { root, callWS, request, button } = setup();
@@ -132,6 +173,23 @@ it.each([
   button().click();
   await waitFor(() => expect(getByRole(root, "status").textContent).toMatch(message));
   expect(callWS).toHaveBeenCalledTimes(2);
+  expect(cookie).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("does not create an invitation when the legacy session is denied", async () => {
+  const cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
+  const { root, callWS, request, button } = setup();
+  callWS.mockResolvedValueOnce({ slug, ingress_url: ingress })
+    .mockRejectedValueOnce({ code: "unknown_command" })
+    .mockRejectedValueOnce({ code: "unauthorized" });
+  button().click();
+  await waitFor(() => expect(getByRole(root, "status").textContent).toMatch(/access denied/i));
+  expect(callWS.mock.calls.flat()).toEqual([
+    { type: "supervisor/ingress/info", slug },
+    { type: "supervisor/ingress/session", slug },
+    legacySession,
+  ]);
   expect(cookie).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });

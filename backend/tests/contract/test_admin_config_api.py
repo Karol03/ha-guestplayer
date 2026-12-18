@@ -67,6 +67,40 @@ def test_ingress_rejects_cross_origin_fetch_metadata_and_has_no_csrf_preflight()
         assert "access-control-allow-origin" not in preflight.headers
 
 
+@pytest.mark.parametrize("stored", ['["admin"]', "invalid"])
+def test_delegated_config_cannot_read_or_change_admin_policy(monkeypatch, stored) -> None:
+    monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", "0")
+    core.run_migrations()
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET allowed_admin_ids=?", (stored,))
+    path = "/api/v1/admin/config"
+    headers = {**ADMIN, "X-HA-Verified-User": "member", "X-HA-Verified-Groups": "system-users"}
+    with TestClient(app, headers=headers) as client:
+        view = client.get(path)
+        assert view.status_code == 200
+        initial = view.json()["configuration"]
+        assert "allowed_admin_ids" not in initial
+        owner = client.get(path, headers=ADMIN).json()["configuration"]
+        if stored == "invalid":
+            assert "allowed_admin_ids" not in owner
+        else:
+            assert owner["allowed_admin_ids"] == ["admin"]
+
+        payload = {"public_player_enabled": not initial["public_player_enabled"]}
+        response = client.put(path, json=payload)
+        assert response.status_code == 403
+        assert response.json()["error"]["message"] == "CSRF check failed"
+        csrf = {"X-GuestPlayer-CSRF": "1"}
+        assert client.put(path, headers=csrf, json={**payload, "allowed_admin_ids": []}).status_code == 403
+        assert client.get(path).json()["configuration"] == initial
+        assert client.put(path, headers=csrf, json={**payload, "allowed_admin_ids": None}).status_code == 200
+        assert client.get(path).json()["configuration"]["public_player_enabled"] == payload["public_player_enabled"]
+        with core.connect() as db:
+            assert db.execute("SELECT allowed_admin_ids FROM configuration").fetchone()[0] == stored
+        if stored != "invalid":
+            assert client.put(path, headers={**ADMIN, **csrf}, json={"allowed_admin_ids": []}).status_code == 200
+
+
 def test_fast_preset_round_trip_and_atomic_partial_updates(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "fast-preset.sqlite3")
     core.run_migrations()

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from app import admin_app, core, guest_app
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
@@ -92,8 +93,15 @@ def test_applications_wait_for_migrations_instead_of_running_them(tmp_path, monk
         assert core.schema_version() == len(core.MIGRATIONS)
 
 
-def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorization(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("admin_only", [None, "1", "invalid"])
+def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorization(
+    tmp_path, monkeypatch, admin_only,
+) -> None:
     # Supervisor forwards the panel as //admin/ when ingress_entry is joined to a URL ending in "/".
+    if admin_only is None:
+        monkeypatch.delenv("GUESTPLAYER_ADMIN_ONLY", raising=False)
+    else:
+        monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", admin_only)
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "admin.sqlite3")
     core.run_migrations()
     with core.connect() as db:
@@ -134,3 +142,30 @@ def test_admin_paths_with_doubled_slashes_from_ingress_require_full_authorizatio
         monkeypatch.setenv("GUESTPLAYER_ADMIN_INGRESS_READY", "0")
         assert client.get("http://testserver//api/v1/admin/config", headers=ADMIN).status_code == 503
         assert client.get("http://testserver//admin/", headers=ADMIN).status_code == 404
+
+
+def test_delegated_ingress_still_requires_verified_identity_and_is_not_public(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", "0")
+    monkeypatch.setenv("GUESTPLAYER_INGRESS_TOKEN", "test-token")
+    (tmp_path / "index.html").write_text("admin panel", encoding="utf-8")
+    router = admin_app.app.router
+    monkeypatch.setattr(router, "routes", [route for route in router.routes if getattr(route, "name", None) != "admin"])
+    admin_app.app.mount("/admin", StaticFiles(directory=tmp_path, html=True), name="admin")
+    user = {"X-HA-Verified-User": "member", "X-HA-Verified-Source": "supervisor", "X-Ingress-Token": "test-token"}
+    api = "/api/v1/admin/config"
+    with TestClient(admin_app.app) as admin, TestClient(guest_app.app) as guest:
+        assert admin.get("/admin/", headers=user).text == "admin panel"
+        assert admin.get(api, headers=user).status_code == 200
+        assert guest.get("/admin/", headers=user).status_code == 404
+        assert guest.get(api, headers=user).status_code == 404
+        for header in user:
+            missing = {key: value for key, value in user.items() if key != header}
+            assert admin.get("/admin/", headers=missing).status_code == 404
+            assert admin.get(api, headers=missing).status_code == 401
+        monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", "1")
+        assert admin.get("/admin/", headers=user).status_code == 404
+        assert admin.get(api, headers=user).status_code == 403
+        monkeypatch.setenv("GUESTPLAYER_ADMIN_ONLY", "0")
+        monkeypatch.setenv("GUESTPLAYER_ADMIN_INGRESS_READY", "0")
+        assert admin.get("/admin/", headers=user).status_code == 404
+        assert admin.get(api, headers=user).status_code == 503

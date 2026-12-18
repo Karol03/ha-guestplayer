@@ -86,7 +86,7 @@ export type AutoCleaningSettings =
 
 export interface AdminConfig {
   public_player_enabled: boolean;
-  allowed_admin_ids: string[];
+  allowed_admin_ids?: string[];
   fast_invitation: FastInvitationPreset;
   auto_cleaning: AutoCleaningSettings;
 }

@@ -1,7 +1,9 @@
 import type { InvitationCreateResponse } from "@guestplayer/shared";
 import { buildInvitationUrl } from "../services/invitationUrl";
 
-type IngressMessage = { type: string; slug: string };
+type IngressMessage =
+  | { type: "supervisor/ingress/info" | "supervisor/ingress/session"; slug: string }
+  | { type: "supervisor/api"; endpoint: string; method: "get" | "post" };
 
 export interface DashboardHass {
   connected: boolean;
@@ -21,7 +23,7 @@ export class InvitationFailure extends Error {}
 const ingressPath = "/api/hassio_ingress/";
 const ingressBase = /^(\/api\/hassio_ingress\/[A-Za-z0-9_-]+)(?:\/(?:admin\/?)?)?$/;
 const unavailable = "Could not open GuestPlayer Ingress. Check the add-on is running and open its Home Assistant panel.";
-const denied = "Access denied. Use an authorized Home Assistant administrator and check the GuestPlayer allow-list.";
+const denied = "Access denied. Check the GuestPlayer Admin only setting and administrator allow-list.";
 const creationUnconfirmed = "Could not confirm invitation creation. Check GuestPlayer before generating another.";
 const creationErrors: Partial<Record<number, string>> = {
   401: denied,
@@ -31,18 +33,33 @@ const creationErrors: Partial<Record<number, string>> = {
   503: "GuestPlayer is unavailable. Check the add-on and its fast invitation settings.",
 };
 
-async function ingressCommand<T>(hass: DashboardHass, type: string, slug: string): Promise<Partial<T> | null> {
-  try {
-    const message = { type, slug };
+function commandErrorCode(error: unknown): unknown {
+  return (error as { code?: unknown } | null)?.code;
+}
+
+async function ingressCommand<T>(
+  hass: DashboardHass,
+  preferred: IngressMessage,
+  legacy: IngressMessage,
+  signal: AbortSignal,
+): Promise<Partial<T> | null> {
+  const request = async (message: IngressMessage) => {
+    signal.throwIfAborted();
     // HA's callWS wrapper can log responses when connection debugging is enabled.
     if (hass.connection?.sendMessagePromise) {
-      return await hass.connection.sendMessagePromise(message) as Partial<T> | null;
+      return hass.connection.sendMessagePromise(message);
     }
     if (hass.debugConnection) throw new InvitationFailure(unavailable);
-    return await hass.callWS(message) as Partial<T> | null;
+    return hass.callWS(message);
+  };
+  try {
+    return await request(preferred).catch((error: unknown) => {
+      if (commandErrorCode(error) !== "unknown_command") throw error;
+      return request(legacy);
+    }) as Partial<T> | null;
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    throw new InvitationFailure(code === "unauthorized" ? denied : unavailable);
+    signal.throwIfAborted();
+    throw new InvitationFailure(commandErrorCode(error) === "unauthorized" ? denied : unavailable);
   }
 }
 
@@ -52,14 +69,24 @@ export async function createFastInvitation(
   userId: string,
   signal: AbortSignal,
 ): Promise<DashboardInvitation> {
-  const info = await ingressCommand<{ slug: string; ingress_url: string }>(hass, "supervisor/ingress/info", slug);
+  const info = await ingressCommand<{ slug: string; ingress_url: string }>(
+    hass,
+    { type: "supervisor/ingress/info", slug },
+    { type: "supervisor/api", endpoint: `/addons/${encodeURIComponent(slug)}/info`, method: "get" },
+    signal,
+  );
   signal.throwIfAborted();
   // Supervisor returns an origin-relative path. Only allow the ingress token and optional admin entry.
   const base = info?.slug === slug && typeof info.ingress_url === "string" && ingressBase.exec(info.ingress_url)?.[1];
   if (!base) throw new InvitationFailure(unavailable);
   const endpoint = new URL(`${base}/api/v1/admin/invitations/fast`, location.origin);
 
-  const sessionResult = await ingressCommand<{ session: string }>(hass, "supervisor/ingress/session", slug);
+  const sessionResult = await ingressCommand<{ session: string }>(
+    hass,
+    { type: "supervisor/ingress/session", slug },
+    { type: "supervisor/api", endpoint: "/ingress/session", method: "post" },
+    signal,
+  );
   signal.throwIfAborted();
   const session = sessionResult?.session;
   if (typeof session !== "string" || !/^[A-Za-z0-9_-]+$/.test(session)) throw new InvitationFailure(unavailable);

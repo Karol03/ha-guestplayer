@@ -15,7 +15,7 @@ import sqlite3
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
@@ -25,10 +25,13 @@ from starlette.responses import JSONResponse
 
 from app.api.v1.admin_invitations import router as admin_invitations_router
 from app.auth.admin import (
+    IngressIdentity,
     admin_access,
-    authorize_admin_request,
-    configured_admin_ids,
+    authorize_panel_request,
+    maintenance_access,
+    require_admin,
     validate_admin_ids,
+    visible_admin_ids,
 )
 from app.core import (
     DB_PATH,
@@ -118,8 +121,8 @@ async def shutdown() -> None:
         await task
 
 
-@app.get("/api/v1/admin/config", dependencies=[Depends(admin_access)])
-def admin_config() -> dict[str, Any]:
+@app.get("/api/v1/admin/config")
+def admin_config(identity: Annotated[IngressIdentity, Depends(admin_access)]) -> dict[str, Any]:
     with connect() as db:
         config = db.execute("SELECT * FROM configuration WHERE id=1").fetchone()
         fast_invitation = read_fast_invitation(db)
@@ -127,17 +130,21 @@ def admin_config() -> dict[str, Any]:
             auto_cleaning = read_auto_cleaning(db)
         except AutoCleaningSettingsUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
-    allowed = configured_admin_ids(config["allowed_admin_ids"] if config else None)
-    return {"configuration": {
+    configuration: dict[str, Any] = {
         "public_player_enabled": bool(config["public_player_enabled"]),
-        "allowed_admin_ids": sorted(allowed),
         "fast_invitation": fast_invitation.model_dump(),
         "auto_cleaning": auto_cleaning.model_dump(),
-    }}
+    }
+    allowed = visible_admin_ids(identity, config["allowed_admin_ids"])
+    if allowed is not None:
+        configuration["allowed_admin_ids"] = allowed
+    return {"configuration": configuration}
 
 
-@app.put("/api/v1/admin/config", dependencies=[Depends(admin_access)])
-def save_admin_config(payload: AdminConfig) -> dict[str, Any]:
+@app.put("/api/v1/admin/config")
+def save_admin_config(payload: AdminConfig, identity: Annotated[IngressIdentity, Depends(admin_access)]) -> dict[str, Any]:
+    if payload.allowed_admin_ids is not None:
+        require_admin(identity)
     result: dict[str, Any] = {"status": "saved"}
     with connect() as db:
         if "auto_cleaning" in payload.model_fields_set:
@@ -169,7 +176,7 @@ def admin_health() -> dict[str, Any]:
     return {"service": "ok", "music_assistant": load_ma_status()}
 
 
-@app.get("/api/v1/admin/events", dependencies=[Depends(admin_access)])
+@app.get("/api/v1/admin/events", dependencies=[Depends(maintenance_access)])
 def admin_events(cursor: int = Query(0, ge=0)) -> dict[str, Any]:
     with connect() as db:
         rows = db.execute(
@@ -179,7 +186,7 @@ def admin_events(cursor: int = Query(0, ge=0)) -> dict[str, Any]:
     return {"items": [dict(row) for row in rows]}
 
 
-@app.post("/api/v1/admin/backup", dependencies=[Depends(admin_access)])
+@app.post("/api/v1/admin/backup", dependencies=[Depends(maintenance_access)])
 def backup() -> dict[str, str]:
     target = DB_PATH.with_name("guestplayer.backup.sqlite3")
     backup_database(DB_PATH, target)
@@ -191,7 +198,7 @@ def backup() -> dict[str, str]:
 async def protect_admin_assets(request, call_next):
     if request.url.path.startswith("/admin"):
         try:
-            await run_in_threadpool(authorize_admin_request, request)
+            await run_in_threadpool(authorize_panel_request, request)
         except HTTPException:
             return JSONResponse({"error": {"code": "forbidden", "message": "ingress required"}}, status_code=404)
     return await call_next(request)

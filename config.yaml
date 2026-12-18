@@ -1,25 +1,27 @@
 name: GuestPlayer
 slug: guestplayer
-version: "0.4.2"
+version: "0.4.3"
 description: Home Assistant music player with mobile and admin frontends
 # Only architectures the image is built and tested for; 32-bit ARM (armv7, armhf) is not.
 arch: [amd64, aarch64]
 init: false
 ingress: true
 ingress_entry: /admin/
-panel_admin: true
+panel_admin: false
 # Supervisor restarts the add-on when the guest app stops answering.
 watchdog: http://[HOST]:[PORT:8000]/api/v1/health
 ports:
   8000/tcp: 8000
 ingress_port: 8001
 options:
+  admin_only: true
   ma_url: ""
   ma_token: ""
   ma_player_id: ""
   public_url: ""
   trusted_proxies: []
 schema:
+  admin_only: bool
   ma_url: url?
   ma_token: password?
   ma_player_id: str?

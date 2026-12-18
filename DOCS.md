@@ -1,8 +1,8 @@
 # GuestPlayer
 
 GuestPlayer lets guests control a Music Assistant player from their phones. You create invitations
-in the admin panel (sidebar → GuestPlayer, Home Assistant administrators only); a guest opens the
-invitation link or scans its QR code and gets a player limited to the privileges you chose.
+in the admin panel (sidebar → GuestPlayer, Home Assistant administrators only by default); a guest
+opens the invitation link or scans its QR code and gets a player limited to the privileges you chose.
 
 The add-on has two parts:
 
@@ -14,7 +14,8 @@ The admin panel requires **Home Assistant Supervisor 2026.10.4 or later**. Updat
 before updating GuestPlayer. At startup, the add-on checks the Supervisor version. If it cannot
 verify that the version is supported, it disables admin ingress without stopping the guest
 player. Restart GuestPlayer once Supervisor is up to date and reachable. The panel and its API
-also require a verified Home Assistant user ID and administrator group on every request.
+require a verified Home Assistant user on every request. By default, the user must also be an
+authorized Home Assistant administrator.
 
 ## Managing invitations and devices
 
@@ -99,7 +100,7 @@ Start with `80%` for a frame at least 400 px wide. On a narrower display, raise 
 percentage so the frame stays about 310 px tall (for example, `100%` at 320 px or
 `110%` at 280 px). Check that both the QR and link fit without scrolling.
 
-The page requires an authorized Home Assistant administrator and Supervisor Ingress. Anyone
+The page requires Supervisor Ingress and a Home Assistant user allowed to use the panel. Anyone
 who can see the QR code or URL can attempt to use the invitation while its rules allow. Do not
 put an access token or guest URL in the card YAML. If the popup cannot open the page, confirm
 GuestPlayer opens from the sidebar and check the slug and permissions. If a generation response
@@ -109,6 +110,18 @@ Dashboard compatibility on a real Home Assistant installation has not yet been v
 ## Configuration
 
 After changing any option, restart the add-on.
+
+### `admin_only` (Admin only)
+
+Leave this on (the default) to restrict the GuestPlayer admin panel to Home Assistant
+administrators permitted by the existing allow-list. Turn it off and restart the add-on to let
+any signed-in Home Assistant user manage invitations, devices, and guest player settings. Changing
+the allow-list, viewing diagnostic events, and creating a database backup still require an
+authorized administrator.
+
+Open **GuestPlayer** from the Home Assistant sidebar when the sidebar entry is enabled. A
+visible entry does not grant access when **Admin only** is on. This option does not change public
+guest player access or make the admin panel available at the public guest address.
 
 ### `ma_url` and `ma_token`
 
@@ -183,9 +196,10 @@ the client address. With a correct setting it is the guest's public IP; if you s
 
 ## Recovering admin access after an upgrade
 
-GuestPlayer denies admin access if the stored administrator allow-list is invalid or missing. An
-explicit JSON `[]` still permits any verified Home Assistant administrator. An empty value from an
-older version is ambiguous and is not converted to `[]` automatically.
+In **Admin only** mode, GuestPlayer denies panel access if the stored administrator allow-list is
+invalid or missing. Administrator-only maintenance uses the same rule in both modes. An explicit
+JSON `[]` permits any verified Home Assistant administrator. An empty value from an older version
+is ambiguous and is not converted to `[]` automatically.
 
 If locked out, stop the add-on and make a backup of its SQLite database (normally
 `/data/guestplayer/guestplayer.sqlite3`, formerly `/data/guestplayer.sqlite3`). The first start

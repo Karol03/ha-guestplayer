@@ -1,4 +1,9 @@
 configuration:
+  admin_only:
+    name: Admin only
+    description: >-
+      On by default. Turn off to let any signed-in Home Assistant user use the GuestPlayer
+      admin panel. Restart the add-on after changing this setting.
   ma_url:
     name: Music Assistant URL
     description: For example http://homeassistant.local:8095

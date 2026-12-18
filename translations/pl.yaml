@@ -1,4 +1,9 @@
 configuration:
+  admin_only:
+    name: Tylko dla administratorów
+    description: >-
+      Domyślnie włączone. Wyłącz, aby każdy zalogowany użytkownik Home Assistant mógł korzystać
+      z panelu administracyjnego GuestPlayer. Po zmianie uruchom dodatek ponownie.
   ma_url:
     name: Adres Music Assistant
     description: Na przykład http://homeassistant.local:8095
