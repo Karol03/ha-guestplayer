@@ -79,8 +79,13 @@ export type FastInvitationPreset =
   | { enabled: false; settings: FastInvitationSettings | null }
   | { enabled: true; settings: FastInvitationSettings };
 
+export type AutoCleaningSettings =
+  | { enabled: false; delay_minutes: number | null }
+  | { enabled: true; delay_minutes: number };
+
 export interface AdminConfig {
   public_player_enabled: boolean;
   allowed_admin_ids: string[];
   fast_invitation: FastInvitationPreset;
+  auto_cleaning: AutoCleaningSettings;
 }

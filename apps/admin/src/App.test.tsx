@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { AdminInvitation, FastInvitationPreset } from "@guestplayer/shared";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { AdminInvitation, AutoCleaningSettings, FastInvitationPreset } from "@guestplayer/shared";
 import { App } from "./App";
 
 beforeAll(() => {
@@ -11,7 +11,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("saves dashboard invitation properties while disabled and toggles generation separately", async () => {
   const { fetchAdmin } = fixture();
-  const preferences = { public_player_enabled: true, allowed_admin_ids: ["admin"] };
+  const preferences = {
+    public_player_enabled: true, allowed_admin_ids: ["admin"],
+    auto_cleaning: { enabled: false, delay_minutes: null },
+  };
   const settings = { lifetime_minutes: 15, usage_limit: 2, privileges: ["playback_control"] };
   let preset: FastInvitationPreset = { enabled: false, settings: null };
   const save = vi.fn(async (init: RequestInit) => {
@@ -100,6 +103,108 @@ test("saves dashboard invitation properties while disabled and toggles generatio
   expect(screen.getByRole("dialog", { name: "New invitation" })).toBeVisible();
 });
 
+function autoCleaningFixture(initial: AutoCleaningSettings = { enabled: false, delay_minutes: null }) {
+  const { fetchAdmin } = fixture();
+  let settings = initial;
+  const save = vi.fn(async (body: { auto_cleaning: Partial<AutoCleaningSettings> }) => {
+    settings = { ...settings, ...body.auto_cleaning } as AutoCleaningSettings;
+    return Response.json({ status: "saved", auto_cleaning: settings });
+  });
+  fetchAdmin.mockImplementation(async (url, init) => {
+    if (url.endsWith("/config")) {
+      if (init?.method === "PUT") return save(JSON.parse(String(init.body)));
+      return Response.json({
+        configuration: {
+          public_player_enabled: true, allowed_admin_ids: ["admin"],
+          fast_invitation: { enabled: false, settings: null }, auto_cleaning: settings,
+        },
+      });
+    }
+    return Response.json({ items: [] });
+  });
+  return save;
+}
+
+test("requires a valid Auto-cleaning delay before enabling from the admin footer", async () => {
+  const save = autoCleaningFixture();
+  render(<App />);
+  const footer = within(screen.getByRole("contentinfo"));
+  const toggle = footer.getByRole("switch", { name: "Auto-cleaning" });
+  expect(footer.getByRole("button", { name: "Auto-cleaning properties" })).toBeVisible();
+  await waitFor(() => expect(toggle).toBeEnabled());
+  fireEvent.click(toggle);
+  const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
+  expect(dialog.getByText(/save a delay before/i)).toBeVisible();
+  const delay = dialog.getByLabelText("Delete empty invitations after (minutes)");
+  const submit = dialog.getByRole("button", { name: "Save Auto-cleaning settings" });
+  for (const invalid of ["", "0", "1.5", "525601"]) {
+    fireEvent.change(delay, { target: { value: invalid } });
+    fireEvent.click(submit);
+    expect(dialog.getByRole("alert")).toHaveTextContent("1 and 525,600");
+  }
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(delay, { target: { value: "15" } });
+  fireEvent.click(submit);
+  await dialog.findByText("Auto-cleaning settings saved.");
+  expect(save).toHaveBeenLastCalledWith({ auto_cleaning: { delay_minutes: 15 } });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toBeChecked());
+  expect(save).toHaveBeenLastCalledWith({ auto_cleaning: { enabled: true } });
+  expect(footer.getByRole("switch", { name: "Dashboard invitation" })).not.toBeChecked();
+});
+
+test("keeps the saved Auto-cleaning switch and delay after rejected changes", async () => {
+  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15 });
+  const reject = () => Response.json({ error: { message: "Configuration could not be saved." } }, { status: 503 });
+  render(<App />);
+  const footer = within(screen.getByRole("contentinfo"));
+  const toggle = footer.getByRole("switch", { name: "Auto-cleaning" });
+  await waitFor(() => expect(toggle).toBeChecked());
+  save.mockResolvedValueOnce(reject());
+  fireEvent.click(toggle);
+  expect(await footer.findByRole("alert")).toHaveTextContent("Configuration could not be saved.");
+  expect(toggle).toBeChecked();
+
+  const properties = footer.getByRole("button", { name: "Auto-cleaning properties" });
+  fireEvent.click(properties);
+  const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
+  const delay = dialog.getByLabelText("Delete empty invitations after (minutes)");
+  fireEvent.change(delay, { target: { value: "30" } });
+  save.mockResolvedValueOnce(reject());
+  fireEvent.click(dialog.getByRole("button", { name: "Save Auto-cleaning settings" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Configuration could not be saved.");
+  expect(delay).toHaveValue(30);
+  fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(properties);
+  const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
+  expect(reopened.getByLabelText("Delete empty invitations after (minutes)")).toHaveValue(15);
+});
+
+test("shows the latest saved Auto-cleaning settings returned after a cross-session edit", async () => {
+  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15 });
+  render(<App />);
+  const footer = within(screen.getByRole("contentinfo"));
+  const toggle = footer.getByRole("switch", { name: "Auto-cleaning" });
+  const properties = footer.getByRole("button", { name: "Auto-cleaning properties" });
+  await waitFor(() => expect(toggle).toBeChecked());
+  fireEvent.click(properties);
+  const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
+  fireEvent.change(dialog.getByLabelText("Delete empty invitations after (minutes)"), { target: { value: "30" } });
+  save.mockResolvedValueOnce(Response.json({ status: "saved", auto_cleaning: { enabled: false, delay_minutes: 30 } }));
+  fireEvent.click(dialog.getByRole("button", { name: "Save Auto-cleaning settings" }));
+  await dialog.findByText("Auto-cleaning settings saved.");
+  fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
+  expect(toggle).not.toBeChecked();
+  save.mockResolvedValueOnce(Response.json({ status: "saved", auto_cleaning: { enabled: true, delay_minutes: 60 } }));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toBeChecked());
+  fireEvent.click(properties);
+  const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
+  expect(reopened.getByLabelText("Delete empty invitations after (minutes)")).toHaveValue(60);
+});
+
 function fixture() {
   const invitation: AdminInvitation = {
     id: "invitation-1", status: "active", usage_count: 1, usage_limit: 2, privileges: ["volume"],
@@ -110,7 +215,13 @@ function fixture() {
   let items = [invitation];
   let failRead = false;
   const fetchAdmin = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/config")) return Response.json({ configuration: { public_player_enabled: true } });
+    if (url.endsWith("/config")) return Response.json({
+      configuration: {
+        public_player_enabled: true,
+        fast_invitation: { enabled: false, settings: null },
+        auto_cleaning: { enabled: false, delay_minutes: null },
+      },
+    });
     if (url.endsWith("/health")) return Response.json({}, { status: 503 });
     if (url.endsWith("/invitations")) return failRead ? Response.json({}, { status: 500 }) : Response.json({ items });
     if (url.endsWith("/invitations/invitation-1/deactivate") && init?.method === "POST") {

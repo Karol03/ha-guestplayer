@@ -4,6 +4,7 @@ import { HealthControl, PlayerAvailability } from "./components/AdminControls";
 import { AdminDialog, AdminIcon } from "./components/AdminDialog";
 import { AccessConfirmation, DeviceSummary, InvitationPermissions, actionLabels, type AdminAction } from "./components/AdminItemDetails";
 import { FastInvitationSettings } from "./components/FastInvitationSettings";
+import { AutoCleaningSettings } from "./components/AutoCleaningSettings";
 import { InvitationGenerator } from "./components/InvitationGenerator";
 import { InvitationOverview } from "./components/InvitationOverview";
 import { deviceName } from "./components/invitationOverviewModel";
@@ -137,6 +138,7 @@ export function App() {
       <footer className="admin-footer">
         <PlayerAvailability />
         <FastInvitationSettings fallbackFocus={fallbackFocus} />
+        <AutoCleaningSettings fallbackFocus={fallbackFocus} />
       </footer>
       {creation && <AdminDialog title="New invitation" open={creation === "open"}
         fallbackFocus={fallbackFocus} onClose={closeCreation}>

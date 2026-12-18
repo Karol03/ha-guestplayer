@@ -41,6 +41,18 @@ invitation and revokes devices that joined through it. The health control in the
 service and Music Assistant status; the **Guest player** switch in the footer controls guest access
 for the entire add-on.
 
+### Automatically remove empty invitations
+
+Select **Auto-cleaning** in the admin footer to open its properties. Save the number of minutes
+to wait after an invitation is created, then turn on the separate switch. Auto-cleaning starts
+off. When enabled, GuestPlayer checks at startup and once per minute, even if the panel is closed.
+It permanently deletes invitations that have reached the delay and have no associated devices,
+even if their links or QR codes would otherwise still be valid. An associated device protects
+the invitation even if that device is inactive.
+
+Turning the switch off stops age-based deletion and keeps the saved delay. Normal expiry cleanup
+and manual invitation management are unchanged.
+
 ### Fast invitations from a Home Assistant dashboard
 
 In GuestPlayer, select the **Dashboard invitation** icon or name beside **Guest player** to
@@ -73,8 +85,13 @@ tap_action:
       content:
         type: custom:addon-iframe-card
         url: "2b3a5874_guestplayer/qr/popup/"
-        aspect_ratio: 100%
+        aspect_ratio: 80%
 ```
+
+For an existing popup, update the card's `aspect_ratio` to shorten the frame itself.
+Start with `80%` for a frame at least 400 px wide. On a narrower display, raise the
+percentage so the frame stays about 310 px tall (for example, `100%` at 320 px or
+`110%` at 280 px). Check that both the QR and link fit without scrolling.
 
 The page requires an authorized Home Assistant administrator and Supervisor Ingress. Anyone
 who can see the QR code or URL can attempt to use the invitation while its rules allow. Do not

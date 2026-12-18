@@ -145,6 +145,8 @@ test("the built QR pages generate manually or once per Ingress popup", async ({ 
     const frame = document.createElement("iframe");
     frame.id = "popup-qr";
     frame.sandbox.add("allow-scripts", "allow-same-origin");
+    frame.style.width = "400px";
+    frame.style.height = "500px";
     frame.src = src;
     const button = document.createElement("button");
     button.textContent = "Share guest invitation";
@@ -160,6 +162,7 @@ test("the built QR pages generate manually or once per Ingress popup", async ({ 
     document.body.append(button, dialog);
   }, popupUrl);
   const openPopup = page.getByRole("button", { name: "Share guest invitation" });
+  const popupFrame = page.locator("#popup-qr");
   const popup = page.frameLocator("#popup-qr");
   const popupQr = popup.getByAltText("Guest invitation QR code");
   const popupLink = popup.getByRole("textbox", { name: "Invitation link" });
@@ -181,7 +184,32 @@ test("the built QR pages generate manually or once per Ingress popup", async ({ 
     ctx.drawImage(actual, 0, 0);
     return canvas.toDataURL() === expectedPixels;
   }, await renderInvitationQr(popupInvitation))).toBe(true);
-  await expect(popup.locator("main")).toHaveText("Invitation link");
+  const popupMain = popup.locator("main");
+  await expect(popupMain).toHaveText("Invitation link");
+  expect(await popupMain.evaluate((main) =>
+    main.getBoundingClientRect().height < main.ownerDocument.documentElement.clientHeight,
+  )).toBe(true);
+
+  for (const [width, height] of [[400, 320], [320, 320], [280, 308]]) {
+    await popupFrame.evaluate((frame: HTMLIFrameElement, size) => {
+      frame.style.width = `${size.width}px`;
+      frame.style.height = `${size.height}px`;
+    }, { width, height });
+    await expect.poll(() => popupMain.evaluate((main) => {
+      const viewport = main.ownerDocument.documentElement;
+      return {
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+        scrollHeight: viewport.scrollHeight,
+      };
+    })).toEqual({ width, height, scrollHeight: height });
+    await expect(popupQr).toBeInViewport({ ratio: 1 });
+    await expect(popupLink).toBeInViewport({ ratio: 1 });
+  }
+  await popupLink.focus();
+  expect(await popupLink.evaluate((input: HTMLInputElement) =>
+    input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
+  )).toBe(popupInvitation);
   expect(requests).toBe(3);
 
   await popupQr.evaluate((element) => element.ownerDocument.defaultView?.location.reload());
@@ -190,7 +218,7 @@ test("the built QR pages generate manually or once per Ingress popup", async ({ 
   expect(requests).toBe(3);
   await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/admin/qr/popup/") && response.request().isNavigationRequest()),
-    page.locator("#popup-qr").evaluate((element: HTMLIFrameElement) => { element.src = element.src; }),
+    popupFrame.evaluate((element: HTMLIFrameElement) => { element.src = element.src; }),
   ]);
   await expect(reopen).toBeVisible();
   await expect(popupQr).toHaveCount(0);

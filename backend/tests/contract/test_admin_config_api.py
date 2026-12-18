@@ -97,3 +97,57 @@ def test_fast_preset_round_trip_and_atomic_partial_updates(tmp_path, monkeypatch
                 "public_player_enabled": True, "fast_invitation": invalid,
             }).status_code == 422
             assert client.get(path, headers=headers).json()["configuration"] == config
+
+
+def test_auto_cleaning_requires_admin_and_preserves_partial_config(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "auto-cleaning.sqlite3")
+    core.run_migrations()
+    headers = {**ADMIN, "X-GuestPlayer-CSRF": "1"}
+    path = "/api/v1/admin/config"
+    settings = {"enabled": True, "delay_minutes": 15}
+    with TestClient(app) as client:
+        initial = client.get(path, headers=headers).json()["configuration"]
+        assert initial["auto_cleaning"] == {"enabled": False, "delay_minutes": None}
+        assert client.put(path, headers={**headers, "X-HA-Verified-Groups": "system-users"}, json={
+            "auto_cleaning": settings,
+        }).status_code == 403
+        assert client.get(path, headers=headers).json()["configuration"] == initial
+        assert client.put(path, headers=headers, json={"auto_cleaning": settings}).json() == {"status": "saved"}
+        config = {**initial, "auto_cleaning": settings}
+        assert client.get(path, headers=headers).json()["configuration"] == config
+        assert client.put(path, headers=headers, json={"public_player_enabled": False}).status_code == 200
+        config["public_player_enabled"] = False
+        for invalid in (
+            None,
+            {"enabled": True, "delay_minutes": None},
+            {"enabled": 1, "delay_minutes": 15},
+            *({"enabled": False, "delay_minutes": value} for value in (0, 525_601, 1.5, "15", True)),
+        ):
+            assert client.put(path, headers=headers, json={
+                "auto_cleaning": invalid, "public_player_enabled": True,
+            }).status_code == 422
+            assert client.get(path, headers=headers).json()["configuration"] == config
+
+
+def test_auto_cleaning_actions_preserve_other_sessions_changes(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "auto-cleaning.sqlite3")
+    core.run_migrations()
+    headers = {**ADMIN, "X-GuestPlayer-CSRF": "1"}
+    path = "/api/v1/admin/config"
+    with TestClient(app) as client:
+        def save(action):
+            return client.put(path, headers=headers, json={"auto_cleaning": action})
+
+        assert save({"enabled": True}).status_code == 422
+        assert save({"delay_minutes": None}).status_code == 422
+        assert save({"enabled": True, "delay_minutes": 15}).json() == {"status": "saved"}
+
+        # A properties dialog opened while enabled can save after another session disables it.
+        assert save({"enabled": False}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 15}
+        assert save({"delay_minutes": 30}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 30}
+
+        # A switch loaded at 30 minutes can be used after another session updates the delay.
+        assert save({"delay_minutes": 60}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 60}
+        expected = {"enabled": True, "delay_minutes": 60}
+        assert save({"enabled": True}).json()["auto_cleaning"] == expected
+        assert client.get(path, headers=headers).json()["configuration"]["auto_cleaning"] == expected

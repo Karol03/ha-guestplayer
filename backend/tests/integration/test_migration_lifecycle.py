@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from app import core
+from conftest import create_invitation_row
 
 
 def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, monkeypatch) -> None:
@@ -41,6 +42,26 @@ def test_fast_invitation_upgrade_defaults_disabled_and_retains_saved_settings(tm
     core.run_migrations()
     with core.connect() as db:
         assert json.loads(db.execute("SELECT fast_invitation FROM configuration WHERE id=1").fetchone()[0]) == preset
+
+
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_auto_cleaning_migration_defaults_off(tmp_path, monkeypatch, upgrade) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    if upgrade:
+        with monkeypatch.context() as legacy:
+            legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:12])
+            core.run_migrations()
+        with core.connect() as db:
+            invitation_id, _ = create_invitation_row(db)
+            db.execute("UPDATE configuration SET public_player_enabled=0 WHERE id=1")
+
+    core.run_migrations()
+    with core.connect() as db:
+        config = db.execute("SELECT public_player_enabled, auto_cleaning FROM configuration WHERE id=1").fetchone()
+        assert json.loads(config["auto_cleaning"]) == {"enabled": False, "delay_minutes": None}
+        if upgrade:
+            assert config["public_player_enabled"] == 0
+            assert db.execute("SELECT id FROM invitations").fetchone()["id"] == invitation_id
 
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:

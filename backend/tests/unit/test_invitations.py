@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from app import core
 from app.services.invitations import create_invitation, list_invitations
+from conftest import create_invitation_row
 from fastapi import HTTPException
 
 
@@ -57,3 +58,45 @@ def test_creation_rejects_invalid_date_range(tmp_path, monkeypatch) -> None:
         create_invitation(
             db, current + timedelta(hours=2), current + timedelta(hours=1), 1, ["volume"], current,
         )
+
+
+def test_auto_cleaning_uses_creation_age_and_all_associated_devices(tmp_path, monkeypatch, issue_access) -> None:
+    from app.services.auto_cleaning import clean_empty_invitations
+
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    core.run_migrations()
+    current = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    _, device, linked = issue_access()
+    with core.connect() as db:
+        old, _ = create_invitation_row(db, ["volume"], start_offset=180, end_offset=7200)
+        edge, _ = create_invitation_row(db)
+        young, _ = create_invitation_row(db)
+        for invitation, age in ((old, 120), (edge, 60), (young, 59.999999), (linked, 120)):
+            db.execute("UPDATE invitations SET created_at=? WHERE id=?",
+                       ((current - timedelta(seconds=age)).isoformat(), invitation))
+        db.execute("UPDATE devices SET active=0 WHERE id=?", (device,))
+        db.execute("UPDATE invitations SET usage_count=1 WHERE id=?", (old,))
+
+    def run() -> None:
+        with core.connect() as db:
+            clean_empty_invitations(db, current)
+
+    def remaining() -> set[str]:
+        with core.connect() as db:
+            return {row["id"] for row in db.execute("SELECT id FROM invitations")}
+
+    run()
+    assert remaining() == {old, edge, young, linked}
+    with core.connect() as db:
+        db.execute(
+            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":3}' WHERE id=1"""
+        )
+    run()
+    assert remaining() == {old, edge, young, linked}
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET auto_cleaning=json_set(auto_cleaning,'$.delay_minutes',1) WHERE id=1")
+    run()
+    assert remaining() == {young, linked}
+    with core.connect() as db:
+        assert db.execute("SELECT id FROM devices").fetchone()["id"] == device
+        assert db.execute("SELECT 1 FROM invitation_privileges WHERE invitation_id=?", (old,)).fetchone() is None

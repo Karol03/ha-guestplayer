@@ -31,12 +31,14 @@ def test_admin_configuration_round_trip(admin_client) -> None:
     assert config == {
         "public_player_enabled": False, "allowed_admin_ids": ["admin"],
         "fast_invitation": {"enabled": False, "settings": None},
+        "auto_cleaning": {"enabled": False, "delay_minutes": None},
     }
 
     assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"public_player_enabled": True}).status_code == 200
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": True, "allowed_admin_ids": ["admin"],
         "fast_invitation": {"enabled": False, "settings": None},
+        "auto_cleaning": {"enabled": False, "delay_minutes": None},
     }
 
     assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"allowed_admin_ids": []}).status_code == 200
@@ -58,6 +60,7 @@ def test_partial_configuration_update_keeps_player_disabled(admin_client, payloa
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": False, "allowed_admin_ids": expected_admin_ids,
         "fast_invitation": {"enabled": False, "settings": None},
+        "auto_cleaning": {"enabled": False, "delay_minutes": None},
     }
 
 
@@ -71,4 +74,5 @@ def test_invalid_administrator_ids_do_not_change_configuration(admin_client, inv
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": True, "allowed_admin_ids": ["admin"],
         "fast_invitation": {"enabled": False, "settings": None},
+        "auto_cleaning": {"enabled": False, "delay_minutes": None},
     }

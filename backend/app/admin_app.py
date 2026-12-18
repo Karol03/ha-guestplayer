@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.responses import JSONResponse
 
 from app.api.v1.admin_invitations import router as admin_invitations_router
@@ -40,6 +40,14 @@ from app.core import (
     wait_for_schema,
 )
 from app.db.backup import backup_database
+from app.services.auto_cleaning import (
+    AutoCleaningSettings,
+    AutoCleaningSettingsUnavailable,
+    AutoCleaningUpdate,
+    clean_empty_invitations,
+    read_auto_cleaning,
+    save_auto_cleaning,
+)
 from app.services.fast_invitations import FastInvitationPreset, read_fast_invitation
 from app.services.invitations import purge_invitations
 
@@ -52,6 +60,9 @@ class AdminConfig(BaseModel):
     allowed_admin_ids: list[str] | None = None
     fast_invitation: FastInvitationPreset = Field(
         default_factory=lambda: FastInvitationPreset(enabled=False, settings=None),
+    )
+    auto_cleaning: AutoCleaningUpdate = Field(
+        default_factory=lambda: AutoCleaningSettings(enabled=False, delay_minutes=None),
     )
 
     @field_validator("allowed_admin_ids")
@@ -74,6 +85,14 @@ def clean_up_invitations() -> None:
         purge_invitations(db, datetime.now(UTC))
 
 
+def clean_up_empty_invitations() -> None:
+    try:
+        with closing(connect()) as db, db:
+            clean_empty_invitations(db, datetime.now(UTC))
+    except (sqlite3.Error, AutoCleaningSettingsUnavailable):
+        logger.exception("Age-based invitation cleanup failed")
+
+
 async def invitation_cleanup_loop() -> None:
     while True:
         await asyncio.sleep(INVITATION_CLEANUP_INTERVAL_SECONDS)
@@ -81,12 +100,14 @@ async def invitation_cleanup_loop() -> None:
             await asyncio.to_thread(clean_up_invitations)
         except sqlite3.Error:
             logger.exception("Invitation cleanup failed")
+        await asyncio.to_thread(clean_up_empty_invitations)
 
 
 @app.on_event("startup")
 async def startup() -> None:
     await asyncio.to_thread(wait_for_schema)
     await asyncio.to_thread(clean_up_invitations)
+    await asyncio.to_thread(clean_up_empty_invitations)
     app.state.invitation_cleanup = asyncio.create_task(invitation_cleanup_loop())
 
 
@@ -103,17 +124,32 @@ def admin_config() -> dict[str, Any]:
     with connect() as db:
         config = db.execute("SELECT * FROM configuration WHERE id=1").fetchone()
         fast_invitation = read_fast_invitation(db)
+        try:
+            auto_cleaning = read_auto_cleaning(db)
+        except AutoCleaningSettingsUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
     allowed = configured_admin_ids(config["allowed_admin_ids"] if config else None)
     return {"configuration": {
         "public_player_enabled": bool(config["public_player_enabled"]),
         "allowed_admin_ids": sorted(allowed),
         "fast_invitation": fast_invitation.model_dump(),
+        "auto_cleaning": auto_cleaning.model_dump(),
     }}
 
 
 @app.put("/api/v1/admin/config", dependencies=[Depends(admin_access)])
-def save_admin_config(payload: AdminConfig) -> dict[str, str]:
+def save_admin_config(payload: AdminConfig) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": "saved"}
     with connect() as db:
+        if "auto_cleaning" in payload.model_fields_set:
+            try:
+                saved = save_auto_cleaning(db, payload.auto_cleaning)
+            except AutoCleaningSettingsUnavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except ValidationError as exc:
+                raise HTTPException(422, "configure an auto-cleaning delay before enabling") from exc
+            if not isinstance(payload.auto_cleaning, AutoCleaningSettings):
+                result["auto_cleaning"] = saved.model_dump()
         if payload.allowed_admin_ids is not None:
             db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
                        (json.dumps(payload.allowed_admin_ids),))
@@ -126,7 +162,7 @@ def save_admin_config(payload: AdminConfig) -> dict[str, str]:
         else:
             db.execute("UPDATE configuration SET updated_at=? WHERE id=1", (now(),))
     record_event("config", "info", "configuration updated")
-    return {"status": "saved"}
+    return result
 
 
 @app.get("/api/v1/admin/health", dependencies=[Depends(admin_access)])

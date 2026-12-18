@@ -1,10 +1,18 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import pytest
 from app import core
 from app.core import connect
 from app.guest_app import app
+from app.services.access_tokens import redeem_invitation
+from app.services.auto_cleaning import (
+    AutoCleaningToggle,
+    clean_empty_invitations,
+    save_auto_cleaning,
+)
+from app.services.device_summary import DeviceSummary
 from app.services.fast_invitations import create_fast_invitation
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -55,3 +63,55 @@ def test_fast_generation_observes_overlapping_preset_disable(tmp_path, monkeypat
             future.result(timeout=3)
         assert failure.value.status_code == 409
         assert writer.execute("SELECT COUNT(*) FROM invitations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("contender", ["join", "disable"])
+@pytest.mark.parametrize("cleanup_first", [False, True])
+def test_age_cleanup_serializes_with_join_and_disable(
+    tmp_path, monkeypatch, make_invitation, contender, cleanup_first,
+) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    invitation_id, token = make_invitation()
+    current = datetime.now(UTC)
+    with connect() as db:
+        db.execute(
+            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":1}' WHERE id=1"""
+        )
+        db.execute("UPDATE invitations SET created_at=? WHERE id=?",
+                   ((current - timedelta(minutes=2)).isoformat(), invitation_id))
+
+    first_writing, second_started, release = Event(), Event(), Event()
+
+    def run(operation: str, *, first: bool):
+        def trace(sql: str) -> None:
+            if first and sql == "COMMIT":
+                first_writing.set()
+                release.wait(timeout=5)
+            elif not first and sql == "BEGIN IMMEDIATE":
+                second_started.set()
+
+        with connect() as db:
+            db.set_trace_callback(trace)
+            if operation == "cleanup":
+                clean_empty_invitations(db, current)
+            elif operation == "disable":
+                save_auto_cleaning(db, AutoCleaningToggle(enabled=False))
+            else:
+                return redeem_invitation(db, token, DeviceSummary(), current)
+
+    first, second = ("cleanup", contender) if cleanup_first else (contender, "cleanup")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_result = pool.submit(run, first, first=True)
+        try:
+            assert first_writing.wait(timeout=3)
+            second_result = pool.submit(run, second, first=False)
+            assert second_started.wait(timeout=3)
+        finally:
+            release.set()
+        results = {first: first_result.result(timeout=3), second: second_result.result(timeout=3)}
+
+    if contender == "join":
+        assert (results["join"] is not None) is not cleanup_first
+    with connect() as db:
+        remains = db.execute("SELECT 1 FROM invitations WHERE id=?", (invitation_id,)).fetchone()
+        assert (remains is not None) is not cleanup_first
