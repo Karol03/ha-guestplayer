@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminDevice, AdminInvitation } from "@guestplayer/shared";
 import { getDevices, getInvitations } from "./adminApi";
 
+const REFRESH_INTERVAL_MS = 5_000;
+
 export interface AdminOverview {
   invitations: AdminInvitation[];
   devices: AdminDevice[];
@@ -14,30 +16,57 @@ export function useAdminOverview() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const revision = useRef(0);
+  const pendingReads = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (background = false) => {
+    if (background && pendingReads.current > 0) return;
     const request = ++revision.current;
-    setLoading(true);
-    setError("");
+    pendingReads.current += 1;
+    if (!background) {
+      setLoading(true);
+      setError("");
+    }
+    const reads = [getInvitations(), getDevices()] as const;
+    // Report failures promptly, but don't start another poll while either read is still pending.
+    void Promise.allSettled(reads).then(() => { pendingReads.current -= 1; });
     try {
-      const [invitations, devices] = await Promise.all([getInvitations(), getDevices()]);
+      const [invitations, devices] = await Promise.all(reads);
       if (request === revision.current) {
         setData({ invitations: invitations.items, devices: devices.items });
         setCreated([]);
         setAwaitingRefresh(new Set());
+        setError("");
       }
     } catch (cause) {
-      if (request === revision.current) {
+      if (!background && request === revision.current) {
         setError(cause instanceof Error ? cause.message : "Could not load administration data.");
       }
     } finally {
-      if (request === revision.current) setLoading(false);
+      if (!background && request === revision.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    let timer: number | undefined;
+    function syncPolling() {
+      window.clearInterval(timer);
+      if (document.visibilityState === "visible") {
+        timer = window.setInterval(() => void refresh(true), REFRESH_INTERVAL_MS);
+      }
+    }
+    function onVisibilityChange() {
+      syncPolling();
+      if (document.visibilityState === "visible") void refresh(true);
+    }
+
     void refresh();
-    return () => { revision.current += 1; };
+    syncPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      revision.current += 1;
+    };
   }, [refresh]);
 
   function rememberCreated(invitation: AdminInvitation) {

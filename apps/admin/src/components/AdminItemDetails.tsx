@@ -44,7 +44,7 @@ export function AccessConfirmation({ action, target, pending, error, onCancel, o
   const consequences: Record<AdminAction, string> = {
     "deactivate-device": "This device will lose guest access. Its registration will still count toward the invitation's usage limit.",
     "deactivate-invitation": "Stop new devices from joining through this invitation. Existing devices keep access until expiry or revocation. An invitation with no devices is removed.",
-    "delete-invitation": "Permanently delete this invitation and all devices that joined through it. Those devices will lose guest access.",
+    "delete-invitation": "Are you sure you want to delete this invitation?",
   };
   return <>
     {action !== "delete-invitation" && <p><strong>{target}</strong></p>}

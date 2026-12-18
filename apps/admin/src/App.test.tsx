@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AdminInvitation, AutoCleaningSettings, FastInvitationPreset } from "@guestplayer/shared";
 import { App } from "./App";
 
@@ -7,7 +7,11 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 test("saves dashboard invitation properties while disabled and toggles generation separately", async () => {
   const { fetchAdmin } = fixture();
@@ -252,7 +256,7 @@ test("keeps invitation deactivation distinct from deletion and refresh errors di
   expect(await screen.findByText("Invitation deactivated.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Deactivate invitation: invitation-1" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Delete invitation: invitation-1" }));
-  expect(dialog().getByText(/Permanently delete this invitation/)).toBeVisible();
+  expect(dialog().getByText("Are you sure you want to delete this invitation?")).toBeVisible();
   expect(dialog().queryByText(/invitation-1/)).not.toBeInTheDocument();
   fireEvent.click(dialog().getByRole("button", { name: "Delete invitation" }));
   expect(await screen.findByText("Invitation deleted.")).toBeVisible();
@@ -416,6 +420,93 @@ test.each([false, true])("reconciles invitation deactivation only after a succes
       return Response.json({
         items: !deactivated ? [invitation] : retained
           ? [{ ...invitation, status: "inactive", deactivated_at: new Date().toISOString() }] : [],
+      });
+
+      test("refreshes the overview quietly while visible and recovers after a failed poll", async () => {
+        vi.useFakeTimers();
+        const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        const invitation = {
+          id: "target", status: "active", usage_count: 0, usage_limit: 2, privileges: ["volume"],
+          start_at: new Date(Date.now() - 3_600_000).toISOString(),
+          end_at: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        const invitations = vi.fn()
+          .mockResolvedValueOnce(Response.json({ items: [invitation] }))
+          .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+          .mockResolvedValueOnce(Response.json({ items: [{ ...invitation, usage_count: 1 }] }));
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+          if (url.endsWith("/config")) return Response.json({ configuration: { public_player_enabled: true } });
+          if (url.endsWith("/invitations")) return invitations();
+          return Response.json({ items: url.endsWith("/devices") && invitations.mock.calls.length === 3
+            ? [{ id: "device", name: "Guest phone", key: "key", active: true, invitation_id: "target" }] : [] });
+        }));
+        const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        const { unmount } = render(<App />);
+        await advance(0);
+        const card = within(screen.getByRole("article", { name: "Invitation target" }));
+        fireEvent.click(card.getByRole("button", { name: "Permissions: target" }));
+        expect(card.getByText("0 / 2")).toBeVisible();
+        await advance(5_000);
+        expect(invitations).toHaveBeenCalledTimes(2);
+        expect(card.getByText("0 / 2")).toBeVisible();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+        visibility.mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+        await advance(10_000);
+        expect(invitations).toHaveBeenCalledTimes(2);
+        visibility.mockReturnValue("visible");
+        fireEvent(document, new Event("visibilitychange"));
+        await advance(0);
+        expect(card.getByText("1 / 2")).toBeVisible();
+        expect(card.getByRole("button", { name: /^Guest phone/ })).toBeVisible();
+        expect(screen.getByRole("dialog", { name: "Permissions" })).toBeVisible();
+        unmount();
+        await advance(10_000);
+        expect(invitations).toHaveBeenCalledTimes(3);
+      });
+
+      test.each([false, true])("uses the immediate deactivation refresh over an older poll (retained: %s)", async (retained) => {
+        vi.useFakeTimers();
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        const invitation = {
+          id: "target", status: "active", usage_count: Number(retained), usage_limit: 2, privileges: ["volume"],
+          start_at: new Date(Date.now() - 3_600_000).toISOString(),
+          end_at: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        let finishPoll!: (result: Response) => void;
+        const poll = new Promise<Response>((resolve) => { finishPoll = resolve; });
+        const invitations = vi.fn()
+          .mockResolvedValueOnce(Response.json({ items: [invitation] }))
+          .mockReturnValueOnce(poll)
+          .mockResolvedValueOnce(Response.json({
+            items: retained ? [{ ...invitation, status: "inactive", deactivated_at: new Date().toISOString() }] : [],
+          }));
+        vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === "POST") return Response.json({ status: "deactivated", invitation_id: "target" });
+          if (url.endsWith("/config")) return Response.json({ configuration: { public_player_enabled: true } });
+          if (url.endsWith("/invitations")) return invitations();
+          return Response.json({ items: [] });
+        }));
+        const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        render(<App />);
+        await advance(0);
+        await advance(10_000);
+        expect(invitations).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText("Refreshing invitations...")).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole("button", { name: "Deactivate invitation: target" }));
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Deactivate invitation" }));
+        await advance(0);
+        const assertReconciled = () => {
+          const card = screen.queryByRole("article", { name: "Invitation target" });
+          if (retained) expect(within(card!).getByText("Inactive")).toBeVisible();
+          else expect(card).not.toBeInTheDocument();
+        };
+        assertReconciled();
+        finishPoll(Response.json({ items: [invitation] }));
+        await advance(0);
+        assertReconciled();
       });
     }
     if (url.endsWith("/config")) return Response.json({ configuration: { public_player_enabled: true } });

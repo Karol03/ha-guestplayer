@@ -291,6 +291,11 @@ test('devices with the same reported model remain separately manageable', async 
   });
   expect(created.ok()).toBeTruthy();
   const { token, invitation } = await created.json();
+  await page.goto(`${ADMIN_URL}/admin/`);
+  const card = page.getByRole("article", { name: `Invitation ${invitation.id}` });
+  const tiles = card.getByRole("button", { name: /^Pixel 8 · Android 15 · Chrome \d{2}:\d{2}/ });
+  await expect(card.getByText("0 / 2")).toBeVisible();
+  await expect(tiles).toHaveCount(0);
   const sessions = [];
   for (let i = 0; i < 2; i++) {
     const redeemed = await request.post('/invitation', {
@@ -308,9 +313,7 @@ test('devices with the same reported model remain separately manageable', async 
     expect(redeemed.status()).toBe(204);
     sessions.push(redeemed.headers()['set-cookie'].split(';')[0]);
   }
-  await page.goto(`${ADMIN_URL}/admin/`);
-  const card = page.getByRole("article", { name: `Invitation ${invitation.id}` });
-  const tiles = card.getByRole("button", { name: /^Pixel 8 · Android 15 · Chrome \d{2}:\d{2}/ });
+  await expect(card.getByText("2 / 2")).toBeVisible({ timeout: 12_000 });
   await expect(tiles).toHaveCount(2);
   const details = page.getByRole("dialog", { name: "Device details" });
   for (let i = 0; i < 2; i++) {
@@ -343,7 +346,11 @@ test('devices with the same reported model remain separately manageable', async 
   expect(statuses.sort()).toEqual([200, 401]);
 });
 
-test("admin can deactivate and delete a used invitation and directly delete a full invitation", async ({ page, request }) => {
+test("admin can deactivate and delete a used invitation and directly delete a full invitation", async ({ page, context, request }) => {
+  const observer = await context.newPage();
+  await observer.goto(`${ADMIN_URL}/admin/`);
+  const observed = observer.getByRole("article", { name: "Invitation e2e-delete" });
+  await expect(observed.getByText("Active", { exact: true })).toBeVisible();
   await page.goto(`${ADMIN_URL}/admin/`);
   const active = page.getByRole("article", { name: "Invitation e2e-delete" });
   const exhausted = page.getByRole("article", { name: "Invitation e2e-exhausted" });
@@ -359,11 +366,14 @@ test("admin can deactivate and delete a used invitation and directly delete a fu
   await deactivate.click();
   await expect(active.getByText("Inactive", { exact: true })).toBeVisible();
   await expect(active.getByRole("button", { name: /E2E Deletion Device/ })).toBeVisible();
+  await observer.bringToFront();
+  await expect(observed.getByText("Inactive", { exact: true })).toBeVisible({ timeout: 12_000 });
+  await observer.close();
   const session = () => request.get("/api/v1/session", { headers: { Cookie: `gp_access=${"B".repeat(85)}Q` } });
   expect((await session()).status()).toBe(200);
   await active.getByRole("button", { name: "Delete invitation: e2e-delete" }).click();
   await expect(dialog).not.toContainText("e2e-delete");
-  await expect(dialog).toContainText("Permanently delete this invitation");
+  await expect(dialog.getByText("Are you sure you want to delete this invitation?", { exact: true })).toBeVisible();
   await remove.click();
   await expect(active).toHaveCount(0);
   await expect(page.getByRole("button", { name: /E2E Deletion Device/ })).toHaveCount(0);
