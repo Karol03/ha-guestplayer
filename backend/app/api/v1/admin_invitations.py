@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import os
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.admin import admin_access
 from app.core import connect
+from app.services.fast_invitations import create_fast_invitation
 from app.services.invitations import (
     PRIVILEGES,
     Privilege,
@@ -17,6 +17,7 @@ from app.services.invitations import (
     deactivate_device,
     deactivate_invitation,
     delete_invitation,
+    invitation_public_url,
     list_devices,
     list_invitations,
 )
@@ -29,6 +30,10 @@ class InvitationCreateRequest(BaseModel):
     end_at: datetime
     usage_limit: int = Field(ge=1, le=16)
     privileges: list[Privilege] = Field(default_factory=list)
+
+
+class FastInvitationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 @router.get("/devices", dependencies=[Depends(admin_access)])
@@ -63,13 +68,7 @@ def delete_admin_invitation(invitation_id: str) -> dict[str, str]:
 
 @router.post("/invitations", dependencies=[Depends(admin_access)])
 def post_invitation(payload: InvitationCreateRequest) -> dict:
-    public_url = os.getenv("GUESTPLAYER_PUBLIC_URL", "").strip().rstrip("/")
-    try:
-        url = urlsplit(public_url)
-    except ValueError:
-        url = None
-    if url is None or url.scheme != "https" or not url.hostname:
-        raise HTTPException(422, "set the public_url add-on option to an HTTPS URL before generating invitations")
+    public_url = invitation_public_url()
     current = datetime.now(UTC)
     try:
         with connect() as db:
@@ -81,6 +80,18 @@ def post_invitation(payload: InvitationCreateRequest) -> dict:
                 list(payload.privileges),
                 current,
             )
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "invitation generation failed") from exc
+    return {"invitation": invitation, "token": token, "public_url": public_url}
+
+
+@router.post("/invitations/fast", dependencies=[Depends(admin_access)])
+def post_fast_invitation(request: Request, _payload: FastInvitationCreateRequest) -> dict:
+    if request.headers.getlist("x-guestplayer-expected-user") != [request.headers["x-ha-verified-user"]]:
+        raise HTTPException(403, "dashboard and ingress users do not match")
+    try:
+        with closing(connect()) as db, db:
+            invitation, token, public_url = create_fast_invitation(db)
     except (OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "invitation generation failed") from exc
     return {"invitation": invitation, "token": token, "public_url": public_url}

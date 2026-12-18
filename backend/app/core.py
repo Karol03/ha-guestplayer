@@ -26,7 +26,8 @@ if not DB_PATH.parent.exists():
 MIGRATIONS = ("0001_initial_schema", "0002_indexes", "0003_admin_invitations",
               "0004_device_access_tokens", "0005_queue_privileges", "0006_ma_status",
               "0007_hash_invitation_tokens", "0008_remove_file_music_source",
-              "0009_granular_privileges", "0010_device_summary", "0011_admin_ids_json")
+              "0009_granular_privileges", "0010_device_summary", "0011_admin_ids_json",
+              "0012_fast_invitation_preset")
 
 
 def now() -> str:

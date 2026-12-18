@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import secrets
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import HTTPException
+from pydantic import AnyHttpUrl
 
 from app.services.access_tokens import hash_token
 
@@ -23,6 +26,22 @@ Privilege = Literal[
     "queue_clear",
 ]
 PRIVILEGES = get_args(Privilege)
+
+
+def invitation_public_url() -> str:
+    public_url = os.getenv("GUESTPLAYER_PUBLIC_URL", "").strip().rstrip("/")
+    try:
+        parts = urlsplit(public_url)
+        if (
+            parts.scheme == "https" and parts.hostname and parts.port != 0 and parts.username is None
+            and "?" not in public_url and "#" not in public_url
+            and not any(char.isspace() or char == "\\" or ord(char) < 32 for char in public_url)
+        ):
+            AnyHttpUrl(public_url)
+            return public_url
+    except ValueError:
+        pass
+    raise HTTPException(422, "set the public_url add-on option to an HTTPS URL before generating invitations")
 
 
 def _utc(value: datetime) -> datetime:

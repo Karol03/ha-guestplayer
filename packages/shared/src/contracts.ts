@@ -68,3 +68,19 @@ export interface InvitationCreateResponse {
   /** Public base URL of the guest player (add-on option public_url); invitations need it. */
   public_url: string;
 }
+
+export interface FastInvitationSettings {
+  lifetime_minutes: number;
+  usage_limit: number;
+  privileges: InvitationPrivilege[];
+}
+
+export type FastInvitationPreset =
+  | { enabled: false; settings: FastInvitationSettings | null }
+  | { enabled: true; settings: FastInvitationSettings };
+
+export interface AdminConfig {
+  public_player_enabled: boolean;
+  allowed_admin_ids: string[];
+  fast_invitation: FastInvitationPreset;
+}

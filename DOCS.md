@@ -22,6 +22,12 @@ The admin overview groups each device under the invitation it used. Select **New
 set the validity window, usage limit, and permissions. After generation, copy the link or token
 from the result, or share the QR code. Existing invitation cards do not reveal their link or token.
 
+To place a manual invitation on another dashboard, choose **Download QR code** and use the PNG
+in a Home Assistant picture card. Display the entire image, including its white border, and scan
+it once to check that it opens the guest-facing address. The image always points to the same
+invitation. Anyone who can see it can attempt to use the invitation while it is valid, so only
+place it where intended viewers can see it.
+
 Select a device tile to see its reported model, operating system, browser, and available versions.
 If a model was not reported, the model says **Unknown**; older devices keep their existing labels.
 **Joined** shows the first use of the invitation in your browser's local time (`HH:MM dd-mm-yyyy`).
@@ -34,6 +40,43 @@ removed on deactivation. Where **Delete invitation** is available, it permanentl
 invitation and revokes devices that joined through it. The health control in the header shows
 service and Music Assistant status; the **Guest player** switch in the footer controls guest access
 for the entire add-on.
+
+### Fast invitations from a Home Assistant dashboard
+
+Use the GuestPlayer custom card, not Home Assistant's built-in **Button** card. The GuestPlayer
+card has its own **Generate guest invitation** button and displays the newly created invitation
+on the same dashboard.
+
+1. In GuestPlayer, open **Fast invitation settings**, enable the feature, and save the lifetime
+   (in minutes), usage limit, and privileges. It starts disabled. Changing or disabling the preset
+   affects future generation only; it does not change or revoke existing invitations.
+2. Select **Download Home Assistant dashboard card** in the fast invitation settings. Copy
+   `guestplayer-fast-invitation.js` to `www` inside the Home Assistant configuration directory.
+   Go to **Settings → Dashboards → Resources → Add resource**, enter
+   `/local/guestplayer-fast-invitation.js`, and select **JavaScript module**. Enable Advanced Mode
+   in your Home Assistant profile if the Resources menu is hidden. Replace the resource when
+   upgrading the add-on; reload the dashboard after an update.
+3. Open the dashboard where you want the button. Select **Edit dashboard → Add card → Manual**.
+   Paste the YAML below, then select **Save** and **Done**. Replace the placeholder with the
+   full slug from the installed GuestPlayer app's details URL (`/hassio/addon/<slug>/info`),
+   including any repository prefix.
+
+   ```yaml
+   type: custom:guestplayer-fast-invitation
+   addon_slug: "<installed GuestPlayer slug>"
+   ```
+
+4. As a Home Assistant administrator allowed to use the GuestPlayer admin panel, select
+   **Generate guest invitation**. Each successful click creates a fresh invitation using the
+   saved settings and shows its QR code, copyable guest link, and expiration time beneath the
+   button. Opening the dashboard does not create an invitation, and dashboard access alone does
+   not grant permission to generate one. Do not put an access token or guest URL in the card YAML.
+
+The card requires the logged-in Home Assistant frontend and Supervisor Ingress. If the card cannot
+establish a session, confirm GuestPlayer opens from the sidebar, check the installed slug and your
+permissions, and try again. A lost generation response may mean an invitation was already created;
+check the invitation list before retrying. If only QR rendering fails, use the displayed link.
+Dashboard compatibility on a real Home Assistant installation has not yet been verified.
 
 ## Configuration
 

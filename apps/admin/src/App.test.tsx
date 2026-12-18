@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { AdminInvitation } from "@guestplayer/shared";
+import type { AdminInvitation, FastInvitationPreset } from "@guestplayer/shared";
 import { App } from "./App";
 
 beforeAll(() => {
@@ -8,6 +8,76 @@ beforeAll(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("loads, validates, saves and disables fast invitations without changing other settings", async () => {
+  const { fetchAdmin } = fixture();
+  const preferences = { public_player_enabled: true, allowed_admin_ids: ["admin"] };
+  const settings = { lifetime_minutes: 15, usage_limit: 2, privileges: ["playback_control"] };
+  let preset: FastInvitationPreset = { enabled: false, settings: null };
+  const save = vi.fn(async (init: RequestInit) => {
+    ({ fast_invitation: preset } = JSON.parse(String(init.body)) as { fast_invitation: FastInvitationPreset });
+    return Response.json({ status: "saved" });
+  });
+  fetchAdmin.mockImplementation(async (url, init) => {
+    if (url.endsWith("/config")) {
+      if (init?.method === "PUT") return save(init);
+      return Response.json({ configuration: { ...preferences, fast_invitation: preset } });
+    }
+    return Response.json({ items: [] });
+  });
+  render(<App />);
+  const guestPlayer = await screen.findByRole("switch", { name: "Guest player" });
+  fireEvent.click(screen.getByRole("button", { name: "Fast invitation settings" }));
+  const panel = within(screen.getByRole("dialog", { name: "Fast invitation settings" }));
+  const enabled = await panel.findByRole("switch", { name: "Enable fast invitations" });
+  const card = panel.getByRole("link", { name: "Download Home Assistant dashboard card" });
+  expect(card).toHaveAttribute("href", "./guestplayer-fast-invitation.js");
+  expect(card).toHaveAttribute("download", "guestplayer-fast-invitation.js");
+  expect(enabled).not.toBeChecked();
+  expect(panel.getByText("Fast invitations are disabled.")).toBeVisible();
+  fireEvent.click(enabled);
+  const saveButton = panel.getByRole("button", { name: "Save fast invitation settings" });
+  const lifetime = panel.getByLabelText("Lifetime (minutes)");
+  const uses = panel.getByLabelText("Usage limit");
+  fireEvent.change(lifetime, { target: { value: "525601" } });
+  fireEvent.change(uses, { target: { value: "2" } });
+  fireEvent.click(saveButton);
+  expect(panel.getByRole("alert")).toHaveTextContent("1 and 525,600");
+  fireEvent.change(lifetime, { target: { value: "15" } });
+  fireEvent.change(uses, { target: { value: "17" } });
+  fireEvent.click(saveButton);
+  expect(panel.getByRole("alert")).toHaveTextContent("1 and 16");
+  fireEvent.change(uses, { target: { value: "2" } });
+  fireEvent.click(saveButton);
+  expect(panel.getByRole("alert")).toHaveTextContent("Select at least one privilege");
+  expect(save).not.toHaveBeenCalled();
+
+  fireEvent.click(panel.getByLabelText("Playback control"));
+  fireEvent.click(saveButton);
+  expect(await panel.findByText("Fast invitation settings saved.")).toBeVisible();
+  expect(panel.getByText("Fast invitations are enabled.")).toBeVisible();
+  expect(JSON.parse(String(save.mock.calls[0]?.[0]?.body))).toEqual({
+    fast_invitation: { enabled: true, settings },
+  });
+
+  fireEvent.click(enabled);
+  fireEvent.click(saveButton);
+  expect(await panel.findByText("Fast invitations are disabled.")).toBeVisible();
+  expect(JSON.parse(String(save.mock.calls[1]?.[0]?.body))).toEqual({
+    fast_invitation: { enabled: false, settings },
+  });
+  expect(guestPlayer).toBeChecked();
+  fireEvent.click(panel.getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fast invitation settings" }));
+  const reopened = within(screen.getByRole("dialog", { name: "Fast invitation settings" }));
+  expect(await reopened.findByRole("switch", { name: "Enable fast invitations" })).not.toBeChecked();
+  expect(reopened.getByLabelText("Lifetime (minutes)")).toHaveValue(15);
+  expect(reopened.getByLabelText("Usage limit")).toHaveValue(2);
+  expect(reopened.getByLabelText("Playback control")).toBeChecked();
+  fireEvent.click(reopened.getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(screen.getByRole("button", { name: "New invitation" }));
+  expect(screen.getByRole("dialog", { name: "New invitation" })).toBeVisible();
+});
 
 function fixture() {
   const invitation: AdminInvitation = {

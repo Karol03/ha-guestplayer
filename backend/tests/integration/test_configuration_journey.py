@@ -28,11 +28,15 @@ def test_admin_configuration_round_trip(admin_client) -> None:
         raw = db.execute("SELECT allowed_admin_ids FROM configuration WHERE id=1").fetchone()[0]
     assert json.loads(raw) == ["admin"]
     config = admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"]
-    assert config == {"public_player_enabled": False, "allowed_admin_ids": ["admin"]}
+    assert config == {
+        "public_player_enabled": False, "allowed_admin_ids": ["admin"],
+        "fast_invitation": {"enabled": False, "settings": None},
+    }
 
     assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"public_player_enabled": True}).status_code == 200
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": True, "allowed_admin_ids": ["admin"],
+        "fast_invitation": {"enabled": False, "settings": None},
     }
 
     assert admin_client.put(CONFIG_URL, headers=HEADERS, json={"allowed_admin_ids": []}).status_code == 200
@@ -53,6 +57,7 @@ def test_partial_configuration_update_keeps_player_disabled(admin_client, payloa
     assert admin_client.put(CONFIG_URL, headers=HEADERS, json=payload).status_code == 200
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": False, "allowed_admin_ids": expected_admin_ids,
+        "fast_invitation": {"enabled": False, "settings": None},
     }
 
 
@@ -65,4 +70,5 @@ def test_invalid_administrator_ids_do_not_change_configuration(admin_client, inv
     assert response.status_code == 422
     assert admin_client.get(CONFIG_URL, headers=HEADERS).json()["configuration"] == {
         "public_player_enabled": True, "allowed_admin_ids": ["admin"],
+        "fast_invitation": {"enabled": False, "settings": None},
     }

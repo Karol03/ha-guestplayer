@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import QRCode from "qrcode";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type {
   InvitationCreateRequest,
   InvitationPrivilege,
   InvitationCreateResponse,
 } from "@guestplayer/shared";
 import { buildInvitationUrl } from "../services/invitationUrl";
+import { renderInvitationQr } from "../services/invitationQr";
 import { privilegeLabels } from "./invitationOverviewModel";
 
 const privileges = Object.keys(privilegeLabels) as InvitationPrivilege[];
@@ -19,6 +19,8 @@ interface InvitationGeneratorProps {
   onGenerate: (body: InvitationCreateRequest) => Promise<InvitationCreateResponse>;
 }
 
+type QrResult = { url: string; image: string | null };
+
 export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
   const now = new Date();
   const [startAt, setStartAt] = useState(localInputValue(now));
@@ -26,12 +28,13 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
   const [usageLimit, setUsageLimit] = useState("1");
   const [selected, setSelected] = useState<InvitationPrivilege[]>([]);
   const [result, setResult] = useState<InvitationCreateResponse | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState("");
-  const [qrFailed, setQrFailed] = useState(false);
+  const [qr, setQr] = useState<QrResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
+  const sharingWarningId = useId();
   const invitationUrl = result?.token && result.public_url ? buildInvitationUrl(result.token, result.public_url) : "";
+  const currentQr = qr?.url === invitationUrl ? qr : null;
 
   useLayoutEffect(() => {
     if (result) resultHeading.current?.focus();
@@ -40,9 +43,15 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
   useEffect(() => {
     if (!invitationUrl) return;
     let active = true;
-    void QRCode.toDataURL(invitationUrl, { margin: 2, width: 240 })
-      .then((image) => { if (active) setQrDataUrl(image); })
-      .catch(() => { if (active) setQrFailed(true); });
+    async function renderQr() {
+      try {
+        const image = await renderInvitationQr(invitationUrl);
+        if (active) setQr({ url: invitationUrl, image });
+      } catch {
+        if (active) setQr({ url: invitationUrl, image: null });
+      }
+    }
+    void renderQr();
     return () => { active = false; };
   }, [invitationUrl]);
 
@@ -101,8 +110,18 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
     return (
       <div className="token-result">
         <h3 ref={resultHeading} tabIndex={-1}>Invitation created</h3>
-        {qrDataUrl && <img src={qrDataUrl} alt="Invitation link QR code" />}
-        {qrFailed && <p className="error" role="alert">The invitation was created, but the QR code could not be rendered.</p>}
+        {currentQr?.image && <>
+          <img src={currentQr.image} alt="Invitation link QR code" />
+          <div>
+            <a className="action-button" href={currentQr.image} download="guestplayer-invitation.png"
+              aria-describedby={sharingWarningId}>Download QR code (PNG)</a>
+          </div>
+        </>}
+        {currentQr?.image === null && <p className="error" role="alert">The invitation was created, but the QR code could not be rendered.</p>}
+        <p id={sharingWarningId}>
+          Anyone who sees the link or QR image can use this invitation. Expiration, usage limits, and revocation still apply.
+          {" "}Share it only where intended viewers can see it.
+        </p>
         <label>Invitation link<input readOnly value={invitationUrl} onFocus={(event) => event.currentTarget.select()} /></label>
         <label>Invitation token<input className="token-value" readOnly value={result.token} onFocus={(event) => event.currentTarget.select()} /></label>
       </div>

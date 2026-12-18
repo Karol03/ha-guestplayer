@@ -1,10 +1,30 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { ADMIN_URL } from "../urls";
 
 const localInput = (date: Date) => {
   const offset = date.getTimezoneOffset() * 60000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 };
+
+async function downloadQr(page: Page) {
+  const image = page.getByAltText("Invitation link QR code");
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  const source = await image.getAttribute("src");
+  expect(source).toMatch(/^data:image\/png;base64,/);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Download QR code (PNG)" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("guestplayer-invitation.png");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const bytes = Buffer.concat(chunks);
+  expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  expect(bytes).toEqual(Buffer.from(source!.split(",")[1], "base64"));
+  return bytes;
+}
 
 test.use({
   extraHTTPHeaders: {
@@ -31,9 +51,7 @@ test("admin can generate an invitation and review it without token leakage", asy
   const link = await page.getByRole("textbox", { name: "Invitation link" }).inputValue();
   expect(token).toBeTruthy();
   expect(new URL(link).hash).toBe(`#token=${encodeURIComponent(token)}`);
-  const qr = page.getByAltText("Invitation link QR code");
-  await expect(qr).toBeVisible();
-  await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const firstPng = await downloadQr(page);
   await page.getByRole("button", { name: "Close dialog" }).click();
   const card = page.getByRole("article").filter({ hasText: "0 / 2" });
   await expect(card).toHaveCount(1);
@@ -41,6 +59,75 @@ test("admin can generate an invitation and review it without token leakage", asy
   const permissions = page.getByRole("dialog", { name: "Permissions" });
   await expect(permissions.getByRole("listitem")).toHaveText("Volume");
   await expect(permissions).not.toContainText(token);
+
+  await permissions.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "New invitation" }).click();
+  await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
+  await generate.click();
+  const secondLink = await page.getByRole("textbox", { name: "Invitation link" }).inputValue();
+  expect(secondLink).not.toBe(link);
+  expect(await downloadQr(page)).not.toEqual(firstPng);
+});
+
+test("the built dashboard card displays a fresh QR through the invitation API", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/hassio_ingress/test-ingress/api/v1/admin/invitations/fast", async (route) => {
+    requests++;
+    const headers = await route.request().allHeaders();
+    expect(headers.cookie).toContain("ingress_session=test-session");
+    const response = await route.fetch({
+      url: `${ADMIN_URL}/api/v1/admin/invitations/fast`,
+    });
+    await route.fulfill({ response });
+  });
+  await page.goto(`${ADMIN_URL}/admin/`);
+  await page.getByRole("button", { name: "Fast invitation settings" }).click();
+  await page.getByRole("switch", { name: "Enable fast invitations" }).check();
+  await page.getByLabel("Lifetime (minutes)").fill("15");
+  await page.getByLabel("Usage limit").fill("3");
+  await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
+  await page.getByRole("button", { name: "Save fast invitation settings" }).click();
+  await expect(page.getByText("Fast invitation settings saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+
+  await page.addScriptTag({ url: `${ADMIN_URL}/admin/guestplayer-fast-invitation.js`, type: "module" });
+  await page.evaluate(async () => {
+    await customElements.whenDefined("guestplayer-fast-invitation");
+    const card = document.createElement("guestplayer-fast-invitation") as HTMLElement & {
+      setConfig(config: { addon_slug: string }): void;
+      hass: unknown;
+    };
+    const slug = "test_guestplayer";
+    card.setConfig({ addon_slug: slug });
+    card.hass = {
+      connected: true,
+      user: { id: "admin", is_admin: true },
+      callWS: async (message: { type: string; slug: string }) => {
+        if (message.slug !== slug) throw new Error("Unexpected add-on");
+        switch (message.type) {
+          case "supervisor/ingress/info":
+            return { slug, ingress_url: "/api/hassio_ingress/test-ingress/admin/" };
+          case "supervisor/ingress/session":
+            return { session: "test-session" };
+          default:
+            throw new Error("Unexpected ingress command");
+        }
+      },
+    };
+    document.body.append(card);
+  });
+  expect(requests).toBe(0);
+  const generate = page.getByRole("button", { name: "Generate guest invitation" });
+  const qr = page.getByAltText("Guest invitation QR code");
+  const link = page.getByRole("textbox", { name: "Invitation link" });
+  await generate.click();
+  await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const initialUrl = await link.inputValue();
+  expect(new URL(initialUrl).hash).toMatch(/^#token=.+/);
+  await generate.click();
+  await expect(link).not.toHaveValue(initialUrl);
+  await expect(qr).toBeVisible();
+  expect(requests).toBe(2);
 });
 
 test("admin can deactivate a device and access is denied afterward", async ({ page, context }) => {

@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from starlette.responses import JSONResponse
 
 from app.api.v1.admin_invitations import router as admin_invitations_router
@@ -40,6 +40,7 @@ from app.core import (
     wait_for_schema,
 )
 from app.db.backup import backup_database
+from app.services.fast_invitations import FastInvitationPreset, read_fast_invitation
 from app.services.invitations import purge_invitations
 
 INVITATION_CLEANUP_INTERVAL_SECONDS = 60
@@ -49,6 +50,9 @@ logger = logging.getLogger(__name__)
 class AdminConfig(BaseModel):
     public_player_enabled: bool = True
     allowed_admin_ids: list[str] | None = None
+    fast_invitation: FastInvitationPreset = Field(
+        default_factory=lambda: FastInvitationPreset(enabled=False, settings=None),
+    )
 
     @field_validator("allowed_admin_ids")
     @classmethod
@@ -98,10 +102,12 @@ async def shutdown() -> None:
 def admin_config() -> dict[str, Any]:
     with connect() as db:
         config = db.execute("SELECT * FROM configuration WHERE id=1").fetchone()
+        fast_invitation = read_fast_invitation(db)
     allowed = configured_admin_ids(config["allowed_admin_ids"] if config else None)
     return {"configuration": {
         "public_player_enabled": bool(config["public_player_enabled"]),
         "allowed_admin_ids": sorted(allowed),
+        "fast_invitation": fast_invitation.model_dump(),
     }}
 
 
@@ -111,6 +117,9 @@ def save_admin_config(payload: AdminConfig) -> dict[str, str]:
         if payload.allowed_admin_ids is not None:
             db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",
                        (json.dumps(payload.allowed_admin_ids),))
+        if "fast_invitation" in payload.model_fields_set:
+            db.execute("UPDATE configuration SET fast_invitation=? WHERE id=1",
+                       (payload.fast_invitation.model_dump_json(),))
         if "public_player_enabled" in payload.model_fields_set:
             db.execute("UPDATE configuration SET public_player_enabled=?, updated_at=? WHERE id=1",
                        (int(payload.public_player_enabled), now()))

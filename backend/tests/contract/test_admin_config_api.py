@@ -1,4 +1,5 @@
 import pytest
+from app import core
 from app.admin_app import app
 from fastapi.testclient import TestClient
 
@@ -64,3 +65,35 @@ def test_ingress_rejects_cross_origin_fetch_metadata_and_has_no_csrf_preflight()
             "Access-Control-Request-Headers": "X-GuestPlayer-CSRF",
         })
         assert "access-control-allow-origin" not in preflight.headers
+
+
+def test_fast_preset_round_trip_and_atomic_partial_updates(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "fast-preset.sqlite3")
+    core.run_migrations()
+    headers = {**ADMIN, "X-GuestPlayer-CSRF": "1"}
+    path = "/api/v1/admin/config"
+    settings = {"lifetime_minutes": 15, "usage_limit": 2, "privileges": ["volume", "volume"]}
+    with TestClient(app) as client:
+        assert client.get(path, headers=headers).json()["configuration"]["fast_invitation"] == {
+            "enabled": False, "settings": None,
+        }
+        assert client.put(path, headers=headers, json={
+            "fast_invitation": {"enabled": True, "settings": settings},
+        }).status_code == 200
+        assert client.put(path, headers=headers, json={"public_player_enabled": False}).status_code == 200
+        config = client.get(path, headers=headers).json()["configuration"]
+        assert config["fast_invitation"] == {"enabled": True, "settings": {**settings, "privileges": ["volume"]}}
+        assert config["public_player_enabled"] is False
+        for invalid in (
+            None,
+            {"enabled": True, "settings": None},
+            {"enabled": True, "settings": {**settings, "lifetime_minutes": 525601}},
+            {"enabled": True, "settings": {**settings, "lifetime_minutes": 0}},
+            {"enabled": True, "settings": {**settings, "usage_limit": 17}},
+            {"enabled": True, "settings": {**settings, "privileges": []}},
+            {"enabled": True, "settings": {**settings, "privileges": ["admin"]}},
+        ):
+            assert client.put(path, headers=headers, json={
+                "public_player_enabled": True, "fast_invitation": invalid,
+            }).status_code == 422
+            assert client.get(path, headers=headers).json()["configuration"] == config

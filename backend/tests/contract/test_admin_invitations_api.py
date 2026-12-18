@@ -27,6 +27,105 @@ def _headers() -> dict[str, str]:
     }
 
 
+def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitations(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}
+    path = "/api/v1/admin/invitations/fast"
+    settings = {"lifetime_minutes": 15, "usage_limit": 2, "privileges": ["volume"]}
+    with TestClient(admin_app.app) as client:
+        def save(enabled, settings):
+            return client.put("/api/v1/admin/config", headers=headers, json={
+                "fast_invitation": {"enabled": enabled, "settings": settings},
+            })
+
+        assert client.post(path, headers=headers, json={}).status_code == 409
+        assert save(True, settings).status_code == 200
+        for omitted, status in (
+            ("X-HA-Verified-User", 401), ("X-GuestPlayer-CSRF", 403), ("X-GuestPlayer-Expected-User", 403),
+        ):
+            denied = {key: value for key, value in headers.items() if key != omitted}
+            assert client.post(path, headers=denied, json={}).status_code == status
+        assert client.post(path, headers={**headers, "X-GuestPlayer-Expected-User": "other"}, json={}).status_code == 403
+        assert client.post(path, headers={**headers, "X-HA-Verified-User": "other",
+                                          "X-GuestPlayer-Expected-User": "other"}, json={}).status_code == 403
+        assert client.post(path, headers={**headers, "X-HA-Verified-Groups": "system-users"}, json={}).status_code == 403
+        assert client.post(path, headers=headers, json={"usage_limit": 16}).status_code == 422
+        with monkeypatch.context() as invalid:
+            invalid.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example?query=invalid")
+            assert client.post(path, headers=headers, json={}).status_code == 422
+        assert client.get("/api/v1/admin/invitations", headers=headers).json()["items"] == []
+
+        before = datetime.now(UTC)
+        response = client.post(path, headers=headers, json={})
+        assert response.status_code == 200
+        assert "no-store" in response.headers["cache-control"]
+        first = response.json()
+        details = first["invitation"]
+        start = datetime.fromisoformat(details["start_at"])
+        assert before <= start <= datetime.now(UTC)
+        assert datetime.fromisoformat(details["end_at"]) - start == timedelta(minutes=15)
+        assert details["usage_limit"] == 2 and details["privileges"] == ["volume"]
+        assert first["public_url"] == "https://music.example"
+
+        changed = {**settings, "usage_limit": 1, "privileges": ["seek"]}
+        assert save(True, changed).status_code == 200
+        second = client.post(path, headers=headers, json={}).json()
+        assert second["token"] != first["token"]
+        assert second["invitation"]["id"] != details["id"]
+        assert second["invitation"]["privileges"] == ["seek"]
+        assert save(False, changed).status_code == 200
+        assert client.post(path, headers=headers, json={}).status_code == 409
+        rows = client.get("/api/v1/admin/invitations", headers=headers).json()["items"]
+        assert {row["id"]: row["usage_limit"] for row in rows} == {
+            details["id"]: 2, second["invitation"]["id"]: 1,
+        }
+        assert all("token" not in row for row in rows)
+
+
+def test_fast_generation_rejects_malformed_browser_hostname(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://ex%ample.test")
+    headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}
+    with TestClient(admin_app.app, headers=headers) as client:
+        assert client.put("/api/v1/admin/config", json={
+            "fast_invitation": {
+                "enabled": True,
+                "settings": {"lifetime_minutes": 15, "usage_limit": 1, "privileges": ["volume"]},
+            },
+        }).status_code == 200
+        response = client.post("/api/v1/admin/invitations/fast", json={})
+        assert response.status_code == 422
+        assert "public_url" in response.json()["error"]["message"]
+        assert client.get("/api/v1/admin/invitations").json()["items"] == []
+
+        monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://[::1]:8123/guest/")
+        response = client.post("/api/v1/admin/invitations/fast", json={})
+        assert response.status_code == 200
+        assert response.json()["public_url"] == "https://[::1]:8123/guest"
+
+
+def test_fast_generation_checks_disabled_preset_before_missing_address(tmp_path, monkeypatch) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "")
+    headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}
+    with TestClient(admin_app.app, headers=headers) as client:
+        path = "/api/v1/admin/invitations/fast"
+        assert client.post(path, headers={"X-GuestPlayer-Expected-User": "other"}, json={}).status_code == 403
+        response = client.post(path, json={})
+        assert response.status_code == 409
+        assert response.json()["error"]["message"] == "fast invitations are disabled"
+        assert client.put("/api/v1/admin/config", json={
+            "fast_invitation": {
+                "enabled": True,
+                "settings": {"lifetime_minutes": 15, "usage_limit": 1, "privileges": ["volume"]},
+            },
+        }).status_code == 200
+        response = client.post(path, json={})
+        assert response.status_code == 422
+        assert "public_url" in response.json()["error"]["message"]
+        assert client.get("/api/v1/admin/invitations").json()["items"] == []
+
+
 def test_admin_invitation_routes_require_ingress_identity(tmp_path, monkeypatch) -> None:
     _authorized_database(tmp_path, monkeypatch)
     with TestClient(admin_app.app) as client:
@@ -346,7 +445,7 @@ def test_supervisor_groups_must_include_ha_administrator(tmp_path, monkeypatch) 
         assert client.get("/api/v1/admin/config", headers=admin).status_code == 200
 
 
-@pytest.mark.parametrize("public_url", ["", "http://music.example", "https:///music.example"])
+@pytest.mark.parametrize("public_url", ["", "http://music.example", "https:///music.example", "https://ex%ample.test"])
 def test_invitations_need_a_configured_https_public_url(tmp_path, monkeypatch, public_url) -> None:
     _authorized_database(tmp_path, monkeypatch)
     monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", public_url)

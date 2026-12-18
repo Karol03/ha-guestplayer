@@ -3,6 +3,7 @@ import type { InvitationCreateRequest } from "@guestplayer/shared";
 import { HealthControl, PlayerAvailability } from "./components/AdminControls";
 import { AdminDialog, AdminIcon } from "./components/AdminDialog";
 import { AccessConfirmation, DeviceSummary, InvitationPermissions, actionLabels, type AdminAction } from "./components/AdminItemDetails";
+import { FastInvitationSettings } from "./components/FastInvitationSettings";
 import { InvitationGenerator } from "./components/InvitationGenerator";
 import { InvitationOverview } from "./components/InvitationOverview";
 import { deviceName } from "./components/invitationOverviewModel";
@@ -117,6 +118,9 @@ export function App() {
         <HealthControl fallbackFocus={fallbackFocus} />
       </header>
       <main className="admin-main">
+        <div className="overview-feedback">
+          <FastInvitationSettings fallbackFocus={fallbackFocus} />
+        </div>
         {pending && !action && <p className="overview-feedback" role="status">Saving access change...</p>}
         {[accessNotice && !inlineError ? accessNotice : null, creationNotice].map((notice, index) => notice && (
           <p key={index} className={notice.error ? "overview-feedback error" : "overview-feedback"}

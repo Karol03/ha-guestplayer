@@ -2,7 +2,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
-from app import core, guest_app
+from app import admin_app, core, guest_app
 from app.api.v1 import invitation
 from app.services.access_tokens import FailureLimiter, redemption_limiter
 from fastapi.testclient import TestClient
@@ -11,6 +11,38 @@ from fastapi.testclient import TestClient
 def _redeem(client, token, headers=None):
     return client.post("/invitation", json={"token": token},
                        headers={"Origin": str(client.base_url).rstrip("/"), **(headers or {})})
+
+
+def test_fast_invitations_obey_normal_redemption_rules(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "fast-preset.sqlite3")
+    core.run_migrations()
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example")
+    admin_headers = {
+        "X-HA-Verified-User": "admin", "X-HA-Verified-Source": "supervisor",
+        "X-HA-Verified-Groups": "system-admin", "X-GuestPlayer-CSRF": "1",
+        "X-GuestPlayer-Expected-User": "admin",
+    }
+    with TestClient(admin_app.app, headers=admin_headers) as admin:
+        assert admin.put("/api/v1/admin/config", json={
+            "fast_invitation": {
+                "enabled": True, "settings": {"lifetime_minutes": 5, "usage_limit": 1, "privileges": ["volume"]},
+            },
+        }).status_code == 200
+        exhausted, revoked, expired = [
+            admin.post("/api/v1/admin/invitations/fast", json={}).json() for _ in range(3)
+        ]
+        assert admin.post(
+            f"/api/v1/admin/invitations/{revoked['invitation']['id']}/deactivate",
+        ).status_code == 200
+    with core.connect() as db:
+        db.execute("UPDATE invitations SET end_at=? WHERE id=?",
+                   ("2000-01-01T00:00:00+00:00", expired["invitation"]["id"]))
+    with TestClient(guest_app.app, base_url="https://testserver") as guest:
+        assert _redeem(guest, exhausted["token"]).status_code == 204
+        guest.cookies.clear()
+        for result in (exhausted, revoked, expired):
+            assert _redeem(guest, result["token"]).status_code == 404
+            assert not guest.cookies
 
 
 def test_successful_redemption_sets_hardened_cookie_and_registers_device(make_invitation) -> None:

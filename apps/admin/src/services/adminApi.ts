@@ -1,12 +1,12 @@
 import { apiClient } from "./apiClient";
 import type {
+  AdminConfig,
   AdminDevice,
   AdminInvitation,
   InvitationCreateRequest,
   InvitationCreateResponse,
 } from "@guestplayer/shared";
 
-export interface AdminConfig { public_player_enabled: boolean; allowed_admin_ids: string[] }
 export const getConfig = () => apiClient<{ configuration: AdminConfig }>("/config");
 export const saveConfig = (body: Partial<AdminConfig>) => apiClient<{ status: string }>("/config", { method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(body) });
 export const getDevices = () => apiClient<{ items: AdminDevice[] }>("/devices");

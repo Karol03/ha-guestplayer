@@ -11,7 +11,7 @@ def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, 
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 11
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == len(core.MIGRATIONS)
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert not tables & {"collection", "playback", "source", "refresh_state"}
         columns = {row[1] for row in db.execute("PRAGMA table_info(configuration)")}
@@ -23,7 +23,24 @@ def test_fresh_database_applies_numbered_migrations_and_restart(tmp_path: Path, 
 
     core.run_migrations()
     with core.connect() as db:
-        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 11
+        assert db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == len(core.MIGRATIONS)
+
+
+def test_fast_invitation_upgrade_defaults_disabled_and_retains_saved_settings(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:11])
+        core.run_migrations()
+    core.run_migrations()
+    preset = {"enabled": True, "settings": {"lifetime_minutes": 15, "usage_limit": 1, "privileges": ["volume"]}}
+    with core.connect() as db:
+        assert json.loads(db.execute("SELECT fast_invitation FROM configuration WHERE id=1").fetchone()[0]) == {
+            "enabled": False, "settings": None,
+        }
+        db.execute("UPDATE configuration SET fast_invitation=? WHERE id=1", (json.dumps(preset),))
+    core.run_migrations()
+    with core.connect() as db:
+        assert json.loads(db.execute("SELECT fast_invitation FROM configuration WHERE id=1").fetchone()[0]) == preset
 
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:

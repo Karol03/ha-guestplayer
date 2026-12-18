@@ -23,6 +23,7 @@ def test_guest_app_has_no_admin_routes_even_with_spoofed_ingress_headers() -> No
                      "/api/v1/admin/health", "/admin/"):
             assert client.get(path, headers=ADMIN).status_code == 404
         assert client.post("/api/v1/admin/invitations", headers=ADMIN, json={}).status_code in (404, 405)
+        assert client.post("/api/v1/admin/invitations/fast", headers=ADMIN, json={}).status_code in (404, 405)
 
 
 def test_admin_app_has_no_guest_player_routes(player_headers) -> None:
