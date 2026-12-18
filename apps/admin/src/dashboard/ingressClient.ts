@@ -11,7 +11,7 @@ export interface DashboardHass {
   callWS(message: IngressMessage): Promise<unknown>;
 }
 
-interface DashboardInvitation {
+export interface DashboardInvitation {
   url: string;
   expiresAt: string;
 }
@@ -65,6 +65,14 @@ export async function createFastInvitation(
   if (typeof session !== "string" || !/^[A-Za-z0-9_-]+$/.test(session)) throw new InvitationFailure(unavailable);
   document.cookie = `ingress_session=${session};Path=${ingressPath};SameSite=Strict${location.protocol === "https:" ? ";Secure" : ""}`;
 
+  return postFastInvitation(endpoint, userId, signal);
+}
+
+export async function postFastInvitation(
+  endpoint: URL,
+  userId: string,
+  signal: AbortSignal,
+): Promise<DashboardInvitation> {
   try {
     const response = await fetch(endpoint.href, {
       method: "POST",

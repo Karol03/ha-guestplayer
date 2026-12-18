@@ -82,18 +82,16 @@ export function PlayerAvailability() {
     }
   }
 
-  return <footer className="admin-footer">
-    <div className="footer-card">
-      <span className="footer-mark"><AdminIcon name="headphones" /></span>
-      <div className="footer-copy">
-        <strong>Guest player</strong>
-        <p>{enabled === null ? error ? "Guest player setting unavailable" : "Loading guest player setting..."
-          : enabled ? "Guests can use the player" : "Guest access is disabled"}</p>
-        <p role="status">{saving ? "Saving guest player setting..." : message}</p>
-        {error && <p className="error" role="alert">{error}</p>}
-      </div>
-      {enabled !== null && <button className="player-switch" type="button" role="switch" aria-label="Guest player"
-        aria-checked={enabled} disabled={saving} onClick={() => void toggle()} />}
+  return <div className="footer-card">
+    <span className="footer-mark"><AdminIcon name="headphones" /></span>
+    <div className="footer-copy">
+      <strong>Guest player</strong>
+      <p>{enabled === null ? error ? "Guest player setting unavailable" : "Loading guest player setting..."
+        : enabled ? "Guests can use the player" : "Guest access is disabled"}</p>
+      <p role="status">{saving ? "Saving guest player setting..." : message}</p>
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
-  </footer>;
+    {enabled !== null && <button className="player-switch" type="button" role="switch" aria-label="Guest player"
+      aria-checked={enabled} disabled={saving} onClick={() => void toggle()} />}
+  </div>;
 }

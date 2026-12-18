@@ -43,39 +43,41 @@ for the entire add-on.
 
 ### Fast invitations from a Home Assistant dashboard
 
-Use the GuestPlayer custom card, not Home Assistant's built-in **Button** card. The GuestPlayer
-card has its own **Generate guest invitation** button and displays the newly created invitation
-on the same dashboard.
+In GuestPlayer, select **Dashboard invitation** beside **Guest player** to open its settings.
+Enable dashboard invitations and save the lifetime, usage limit, and privileges. The switch
+reflects the saved setting. Changing or disabling it only affects future invitations.
 
-1. In GuestPlayer, open **Fast invitation settings**, enable the feature, and save the lifetime
-   (in minutes), usage limit, and privileges. It starts disabled. Changing or disabling the preset
-   affects future generation only; it does not change or revoke existing invitations.
-2. Select **Download Home Assistant dashboard card** in the fast invitation settings. Copy
-   `guestplayer-fast-invitation.js` to `www` inside the Home Assistant configuration directory.
-   Go to **Settings → Dashboards → Resources → Add resource**, enter
-   `/local/guestplayer-fast-invitation.js`, and select **JavaScript module**. Enable Advanced Mode
-   in your Home Assistant profile if the Resources menu is hidden. Replace the resource when
-   upgrading the add-on; reload the dashboard after an update.
-3. Open the dashboard where you want the button. Select **Edit dashboard → Add card → Manual**.
-   Paste the YAML below, then select **Save** and **Done**. Replace the placeholder with the
-   full slug from the installed GuestPlayer app's details URL (`/hassio/addon/<slug>/info`),
-   including any repository prefix.
+GuestPlayer ships the invitation page at `/admin/qr/` through Home Assistant Ingress. Open it
+from the settings popup or embed it in your own Ingress-capable card or popup. No GuestPlayer
+dashboard resource needs to be downloaded or installed. The plain URL waits for **Generate guest invitation**.
+Use `/admin/qr/?generate=1` in an on-demand popup to create one invitation when it opens,
+then display the QR code, copyable link, and expiry. Reloading the result page does not
+generate another invitation. Do not use `?generate=1` in an iframe that loads with the dashboard.
 
-   ```yaml
-   type: custom:guestplayer-fast-invitation
-   addon_slug: "<installed GuestPlayer slug>"
-   ```
+For example, if you already use `browser_mod` and `addon-iframe-card`, add this YAML as a
+manual dashboard card. Replace `2b3a5874_guestplayer` with your full GuestPlayer add-on slug
+from `/hassio/addon/<slug>/info`.
 
-4. As a Home Assistant administrator allowed to use the GuestPlayer admin panel, select
-   **Generate guest invitation**. Each successful click creates a fresh invitation using the
-   saved settings and shows its QR code, copyable guest link, and expiration time beneath the
-   button. Opening the dashboard does not create an invitation, and dashboard access alone does
-   not grant permission to generate one. Do not put an access token or guest URL in the card YAML.
+```yaml
+type: button
+name: Udostępnij
+icon: mdi:qrcode
+tap_action:
+  action: fire-dom-event
+  browser_mod:
+    service: browser_mod.popup
+    data:
+      title: Kod QR
+      content:
+        type: custom:addon-iframe-card
+        url: "2b3a5874_guestplayer/admin/qr/?generate=1"
+        aspect_ratio: 100%
+```
 
-The card requires the logged-in Home Assistant frontend and Supervisor Ingress. If the card cannot
-establish a session, confirm GuestPlayer opens from the sidebar, check the installed slug and your
-permissions, and try again. A lost generation response may mean an invitation was already created;
-check the invitation list before retrying. If only QR rendering fails, use the displayed link.
+The page requires an authorized Home Assistant administrator and Supervisor Ingress. Do not
+put an access token or guest URL in the card YAML. If the popup cannot open the page, confirm
+GuestPlayer opens from the sidebar and check the slug and permissions. If a generation response
+is lost, check the invitation list before trying again. If only the QR fails, use the displayed link.
 Dashboard compatibility on a real Home Assistant installation has not yet been verified.
 
 ## Configuration

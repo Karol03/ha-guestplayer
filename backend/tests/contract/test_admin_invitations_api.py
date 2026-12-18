@@ -131,6 +131,12 @@ def test_admin_invitation_routes_require_ingress_identity(tmp_path, monkeypatch)
     with TestClient(admin_app.app) as client:
         assert client.get("/api/v1/admin/devices").status_code == 401
         assert client.get("/api/v1/admin/invitations").status_code == 401
+        path = "/api/v1/admin/invitations/fast/context"
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={**_headers(), "X-HA-Verified-Groups": "system-users"}).status_code == 403
+        context = client.get(path, headers=_headers())
+        assert context.json() == {"user_id": "admin"}
+        assert context.headers["cache-control"] == "private, no-store"
         assert client.delete("/api/v1/admin/invitations/unknown").status_code == 401
         denied = client.get("http://testserver//api/v1/admin/config")
         assert denied.status_code == 401

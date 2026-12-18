@@ -27,15 +27,17 @@ test("loads, validates, saves and disables fast invitations without changing oth
   });
   render(<App />);
   const guestPlayer = await screen.findByRole("switch", { name: "Guest player" });
-  fireEvent.click(screen.getByRole("button", { name: "Fast invitation settings" }));
-  const panel = within(screen.getByRole("dialog", { name: "Fast invitation settings" }));
+  const dashboardInvitation = within(guestPlayer.closest("footer")!).getByRole("switch", { name: "Dashboard invitation" });
+  expect(dashboardInvitation).not.toBeChecked();
+  fireEvent.click(dashboardInvitation);
+  const panel = within(screen.getByRole("dialog", { name: "Dashboard invitation" }));
   const enabled = await panel.findByRole("switch", { name: "Enable fast invitations" });
-  const card = panel.getByRole("link", { name: "Download Home Assistant dashboard card" });
-  expect(card).toHaveAttribute("href", "./guestplayer-fast-invitation.js");
-  expect(card).toHaveAttribute("download", "guestplayer-fast-invitation.js");
+  expect(panel.getByRole("link", { name: /invitation page/ })).toHaveAttribute("href", "./qr/");
+  expect(panel.queryByRole("link", { name: /download/i })).not.toBeInTheDocument();
   expect(enabled).not.toBeChecked();
   expect(panel.getByText("Fast invitations are disabled.")).toBeVisible();
   fireEvent.click(enabled);
+  expect(dashboardInvitation).not.toBeChecked();
   const saveButton = panel.getByRole("button", { name: "Save fast invitation settings" });
   const lifetime = panel.getByLabelText("Lifetime (minutes)");
   const uses = panel.getByLabelText("Usage limit");
@@ -59,6 +61,7 @@ test("loads, validates, saves and disables fast invitations without changing oth
   expect(JSON.parse(String(save.mock.calls[0]?.[0]?.body))).toEqual({
     fast_invitation: { enabled: true, settings },
   });
+  expect(dashboardInvitation).toBeChecked();
 
   fireEvent.click(enabled);
   fireEvent.click(saveButton);
@@ -67,9 +70,10 @@ test("loads, validates, saves and disables fast invitations without changing oth
     fast_invitation: { enabled: false, settings },
   });
   expect(guestPlayer).toBeChecked();
+  expect(dashboardInvitation).not.toBeChecked();
   fireEvent.click(panel.getByRole("button", { name: "Close dialog" }));
-  fireEvent.click(screen.getByRole("button", { name: "Fast invitation settings" }));
-  const reopened = within(screen.getByRole("dialog", { name: "Fast invitation settings" }));
+  fireEvent.click(dashboardInvitation);
+  const reopened = within(screen.getByRole("dialog", { name: "Dashboard invitation" }));
   expect(await reopened.findByRole("switch", { name: "Enable fast invitations" })).not.toBeChecked();
   expect(reopened.getByLabelText("Lifetime (minutes)")).toHaveValue(15);
   expect(reopened.getByLabelText("Usage limit")).toHaveValue(2);

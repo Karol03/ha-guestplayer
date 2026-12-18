@@ -85,6 +85,11 @@ def post_invitation(payload: InvitationCreateRequest) -> dict:
     return {"invitation": invitation, "token": token, "public_url": public_url}
 
 
+@router.get("/invitations/fast/context", dependencies=[Depends(admin_access)])
+def fast_invitation_context(request: Request) -> dict[str, str]:
+    return {"user_id": request.headers["x-ha-verified-user"]}
+
+
 @router.post("/invitations/fast", dependencies=[Depends(admin_access)])
 def post_fast_invitation(request: Request, _payload: FastInvitationCreateRequest) -> dict:
     if request.headers.getlist("x-guestplayer-expected-user") != [request.headers["x-ha-verified-user"]]:

@@ -10,6 +10,8 @@
 
 **Scope update (2026-12-18)**: Administrators can enable fast invitations and set their lifetime, usage limit, and permissions. When enabled, a Home Assistant dashboard can trigger creation and receive a fresh, ready-to-share invitation with those settings.
 
+**Dashboard setup update**: The **Dashboard invitation** switch next to **Guest player** shows the saved setting and opens the preset popup. The dashboard can embed GuestPlayer's built-in invitation page or open it on demand, without a GuestPlayer resource installation.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Configure and trigger a fast invitation (Priority: P1)
@@ -66,7 +68,7 @@ An administrator can still share the invitation link if the QR image is unavaila
 - The destination panel reduces the display size: the setup guidance states how to display the image without cropping it and to check scannability before sharing.
 - Internet access is unavailable, but the administrator can still reach Home Assistant and create invitations: QR generation and retrieval remain available without contacting an external QR service.
 - The guest-facing address is missing or invalid: fast generation reports the configuration error without creating an invitation.
-- A dashboard view opens or reloads: it does not mint an invitation until an authorized user explicitly triggers generation.
+- Loading the default dashboard view or reloading an invitation result does not mint an invitation. An on-demand popup may explicitly request one invitation when opened.
 
 ## Requirements *(mandatory)*
 
@@ -79,7 +81,7 @@ An administrator can still share the invitation link if the QR image is unavaila
 - **FR-005**: The feature MUST preserve existing administrator permissions, invitation creation rules, and guest access checks, including expiration and revocation. Viewing a panel MUST NOT grant permission to create invitations.
 - **FR-006**: GuestPlayer MUST tell administrators that the image contains an invitation usable by anyone who can see it, subject to existing invitation rules. The setup guidance MUST explain how to place and scan-check it in an image-capable Home Assistant dashboard without cropping it.
 - **FR-007**: GuestPlayer MUST let an administrator save one persistent fast-invitation preset with an enable switch, lifetime, usage limit, and permissions. Fast invitations MUST default to disabled. Invalid settings MUST NOT replace a valid preset.
-- **FR-008**: A configured Home Assistant dashboard MUST let an authorized administrator explicitly trigger one new invitation per successful request and receive its full guest-facing link for QR display. It MUST NOT create an invitation on view load or accept per-request overrides. Guest access MUST start at generation and last for the saved lifetime, subject to normal access rules.
+- **FR-008**: A configured Home Assistant dashboard MUST let an authorized administrator explicitly trigger one new invitation per successful request and receive its full guest-facing link for QR display without installing a GuestPlayer dashboard resource. The default embedded view and result reload MUST NOT create an invitation, and generation MUST NOT accept per-request overrides. Guest access MUST start at generation and last for the saved lifetime, subject to normal access rules.
 - **FR-009**: Disabled fast invitations, missing or invalid guest-facing address, and unauthorized requests MUST fail without creating an invitation. Updating or disabling the preset MUST affect only future generation. The existing manual creation flow MUST remain available.
 - **FR-010**: A failed trigger MUST NOT display a stale result as current. If creation succeeds but the dashboard cannot render the QR image, it MUST keep the fresh link copyable and report the rendering failure.
 

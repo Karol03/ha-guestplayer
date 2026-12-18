@@ -69,19 +69,22 @@ test("admin can generate an invitation and review it without token leakage", asy
   expect(await downloadQr(page)).not.toEqual(firstPng);
 });
 
-test("the built dashboard card displays a fresh QR through the invitation API", async ({ page }) => {
+test("the built QR page returns a fresh invitation inside an Ingress iframe without a card install", async ({ page }) => {
   let requests = 0;
-  await page.route("**/api/hassio_ingress/test-ingress/api/v1/admin/invitations/fast", async (route) => {
-    requests++;
-    const headers = await route.request().allHeaders();
-    expect(headers.cookie).toContain("ingress_session=test-session");
-    const response = await route.fetch({
-      url: `${ADMIN_URL}/api/v1/admin/invitations/fast`,
-    });
+  const ingress = "/api/hassio_ingress/test-ingress";
+  await page.route(`**${ingress}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    url.pathname = url.pathname.slice(ingress.length);
+    if (url.pathname === "/api/v1/admin/invitations/fast" && route.request().method() === "POST") {
+      requests++;
+    }
+    const response = await route.fetch({ url: url.href });
     await route.fulfill({ response });
   });
   await page.goto(`${ADMIN_URL}/admin/`);
-  await page.getByRole("button", { name: "Fast invitation settings" }).click();
+  const setting = page.getByRole("switch", { name: "Dashboard invitation", exact: true });
+  await expect(setting).not.toBeChecked();
+  await setting.click();
   await page.getByRole("switch", { name: "Enable fast invitations" }).check();
   await page.getByLabel("Lifetime (minutes)").fill("15");
   await page.getByLabel("Usage limit").fill("3");
@@ -89,44 +92,36 @@ test("the built dashboard card displays a fresh QR through the invitation API", 
   await page.getByRole("button", { name: "Save fast invitation settings" }).click();
   await expect(page.getByText("Fast invitation settings saved.")).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(setting).toBeChecked();
 
-  await page.addScriptTag({ url: `${ADMIN_URL}/admin/guestplayer-fast-invitation.js`, type: "module" });
-  await page.evaluate(async () => {
-    await customElements.whenDefined("guestplayer-fast-invitation");
-    const card = document.createElement("guestplayer-fast-invitation") as HTMLElement & {
-      setConfig(config: { addon_slug: string }): void;
-      hass: unknown;
-    };
-    const slug = "test_guestplayer";
-    card.setConfig({ addon_slug: slug });
-    card.hass = {
-      connected: true,
-      user: { id: "admin", is_admin: true },
-      callWS: async (message: { type: string; slug: string }) => {
-        if (message.slug !== slug) throw new Error("Unexpected add-on");
-        switch (message.type) {
-          case "supervisor/ingress/info":
-            return { slug, ingress_url: "/api/hassio_ingress/test-ingress/admin/" };
-          case "supervisor/ingress/session":
-            return { session: "test-session" };
-          default:
-            throw new Error("Unexpected ingress command");
-        }
-      },
-    };
-    document.body.append(card);
-  });
+  await page.route(`${ADMIN_URL}/test-dashboard`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Home Assistant dashboard fixture</title>" }),
+  );
+  await page.goto(`${ADMIN_URL}/test-dashboard`);
+  await page.evaluate((src) => {
+    const frame = document.createElement("iframe");
+    frame.id = "test-qr";
+    frame.src = src;
+    document.body.append(frame);
+  }, `${ingress}/admin/qr/`);
+  const frame = page.frameLocator("#test-qr");
+  await expect(frame.getByRole("button", { name: "Generate guest invitation" })).toBeVisible();
   expect(requests).toBe(0);
-  const generate = page.getByRole("button", { name: "Generate guest invitation" });
-  const qr = page.getByAltText("Guest invitation QR code");
-  const link = page.getByRole("textbox", { name: "Invitation link" });
-  await generate.click();
+  await page.locator("#test-qr").evaluate((element: HTMLIFrameElement, src) => {
+    element.src = src;
+  }, `${ingress}/admin/qr/?generate=1`);
+  const qr = frame.getByAltText("Guest invitation QR code");
+  const link = frame.getByRole("textbox", { name: "Invitation link" });
   await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const initialUrl = await link.inputValue();
   expect(new URL(initialUrl).hash).toMatch(/^#token=.+/);
-  await generate.click();
+  expect(requests).toBe(1);
+  await frame.getByRole("button", { name: "Generate guest invitation" }).click();
   await expect(link).not.toHaveValue(initialUrl);
   await expect(qr).toBeVisible();
+  expect(requests).toBe(2);
+  await qr.evaluate((element) => { element.ownerDocument.defaultView?.location.reload(); });
+  await expect(link).toHaveCount(0);
   expect(requests).toBe(2);
 });
 
@@ -340,6 +335,10 @@ test("admin page is protected without authorized ingress and is absent on the gu
     },
   });
   expect(nonAdmin.status()).toBe(404);
+  expect((await context.request.get(`${ADMIN_URL}/admin/qr/?generate=1`, {
+    headers: { "X-HA-Verified-Source": "internet" },
+  })).status()).toBe(404);
   expect((await request.get("/admin/")).status()).toBe(404);
+  expect((await request.get("/admin/qr/")).status()).toBe(404);
   await context.close();
 });

@@ -2,6 +2,8 @@
 
 ## Dashboard transport
 
+The built-in Ingress invitation page now provides the no-install dashboard path. The earlier Lovelace resource decision below applies only to the legacy standalone card.
+
 **Decision**: Ship a small custom Lovelace card as a GuestPlayer release asset, installed as a same-origin Home Assistant dashboard resource. Use the logged-in `hass.callWS` connection to resolve the app's ingress URL and create a fresh session for the requesting user before each explicit trigger. Reuse the HA cookie conventions and post through the existing GuestPlayer admin boundary. Fail closed if session establishment or URL validation fails.
 
 **Rationale**: The [custom card interface](https://contributors.home-assistant.io/frontend/custom-ui/card/) supplies the authenticated `hass` object. HA [Core's ingress handlers](https://github.com/home-assistant/core/blob/588dd5ccb22fffa42fe69f4353de082050379049/homeassistant/components/hassio/websocket_api.py#L158-L226) enforce panel access and bind the ingress session to the connection's user; the [HA frontend ingress helper](https://github.com/home-assistant/frontend/blob/4977abb1871c9261f9f990ea463a02b1798462d5/src/data/hassio/ingress.ts#L6-L34) shows the matching cookie contract. This preserves current GuestPlayer server verification and keeps invitation results local to the requesting card. These ingress WebSocket methods are HA implementation interfaces, not a guaranteed custom-card API: isolate the adapter and require real-instance compatibility verification before release. Missing interfaces produce an unavailable state, not a fallback to public access.

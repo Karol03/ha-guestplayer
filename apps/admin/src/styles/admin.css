@@ -179,12 +179,14 @@ body {
 .new-mark svg { width: 28px; height: 28px; }
 .admin-footer {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
   justify-content: flex-end;
   margin: 0 clamp(12px, 4vw, 24px) 18px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.footer-card { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.footer-card { display: flex; align-items: center; gap: 12px; flex: 0 1 270px; }
 .footer-mark { background: var(--soft); }
 .footer-copy { flex: 1; min-width: 0; }
 .player-switch {

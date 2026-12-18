@@ -118,9 +118,6 @@ export function App() {
         <HealthControl fallbackFocus={fallbackFocus} />
       </header>
       <main className="admin-main">
-        <div className="overview-feedback">
-          <FastInvitationSettings fallbackFocus={fallbackFocus} />
-        </div>
         {pending && !action && <p className="overview-feedback" role="status">Saving access change...</p>}
         {[accessNotice && !inlineError ? accessNotice : null, creationNotice].map((notice, index) => notice && (
           <p key={index} className={notice.error ? "overview-feedback error" : "overview-feedback"}
@@ -137,7 +134,10 @@ export function App() {
           </button>
         </InvitationOverview>
       </main>
-      <PlayerAvailability />
+      <footer className="admin-footer">
+        <PlayerAvailability />
+        <FastInvitationSettings fallbackFocus={fallbackFocus} />
+      </footer>
       {creation && <AdminDialog title="New invitation" open={creation === "open"}
         fallbackFocus={fallbackFocus} onClose={closeCreation}>
         <InvitationGenerator onGenerate={generate} />

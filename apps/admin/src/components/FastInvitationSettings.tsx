@@ -5,7 +5,7 @@ import type {
   InvitationPrivilege,
 } from "@guestplayer/shared";
 import { getConfig, saveConfig } from "../services/adminApi";
-import { AdminDialog } from "./AdminDialog";
+import { AdminDialog, AdminIcon } from "./AdminDialog";
 import { privilegeLabels } from "./invitationOverviewModel";
 
 const maxLifetime = 525_600;
@@ -28,10 +28,10 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const inFlight = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
     void getConfig().then(({ configuration }) => {
       if (!active) return;
@@ -43,10 +43,11 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
       if (active) setError(cause instanceof Error ? cause.message : "Could not load fast invitation settings.");
     });
     return () => { active = false; };
-  }, [open]);
+  }, [loadAttempt]);
 
   function showSettings() {
-    setSaved(null);
+    if (saved) setDraft(toDraft(saved));
+    else if (error) setLoadAttempt((attempt) => attempt + 1);
     setError("");
     setMessage("");
     setOpen(true);
@@ -104,14 +105,22 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
   }
 
   return <>
-    <button className="action-button" type="button" onClick={showSettings}>Fast invitation settings</button>
-    {open && <AdminDialog title="Fast invitation settings" fallbackFocus={fallbackFocus}
+    <div className="footer-card">
+      <span className="footer-mark"><AdminIcon name="plus" /></span>
+      <div className="footer-copy">
+        <strong>Dashboard invitation</strong>
+        <p>{saved ? saved.enabled ? "Dashboard generation enabled" : "Dashboard generation disabled"
+          : error ? "Dashboard invitation setting unavailable" : "Loading dashboard invitation setting..."}</p>
+      </div>
+      <button className="player-switch" type="button" role="switch" aria-label="Dashboard invitation"
+        aria-haspopup="dialog" aria-checked={saved?.enabled ?? false} onClick={showSettings} />
+    </div>
+    {open && <AdminDialog title="Dashboard invitation" fallbackFocus={fallbackFocus}
       onClose={() => { if (!inFlight.current) setOpen(false); }}>
       <p>These settings apply to future invitations created from a Home Assistant dashboard.</p>
       <p className="overview-feedback">
-        <a className="action-button" href="./guestplayer-fast-invitation.js" download="guestplayer-fast-invitation.js">
-          Download Home Assistant dashboard card
-        </a>
+        Open the <a href="./qr/" target="_blank" rel="noopener">invitation page <code>/admin/qr/</code></a> through GuestPlayer Ingress.
+        For a popup that generates on open, add <code>?generate=1</code>.
       </p>
       {!saved ? error ? <p className="error" role="alert">{error}</p> : <p role="status">Loading fast invitation settings...</p>
         : <form className="generator" noValidate onSubmit={(event) => void submit(event)}>

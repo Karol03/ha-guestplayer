@@ -4,7 +4,7 @@
 
 ## Summary
 
-Add one disabled-by-default fast invitation preset to GuestPlayer admin settings. Ship a small custom Lovelace card that calls the ingress-only creation route as the signed-in HA user. Each trigger uses saved lifetime, usage limit, and privileges to create an immediately valid invitation and return its link for local QR display. Reuse current creation and redemption logic; leave manual creation available and add static QR export to its result.
+Add one disabled-by-default fast invitation preset to GuestPlayer admin settings. Ship an embeddable invitation page on the admin Ingress listener so dashboards can request generation without installing a GuestPlayer resource. Each trigger uses saved lifetime, usage limit, and privileges to create an immediately valid invitation and return its link for local QR display. Reuse current creation and redemption logic; leave manual creation available and add static QR export to its result.
 
 ## Technical Context
 
@@ -68,7 +68,7 @@ e2e/admin/
 DOCS.md
 ```
 
-**Structure Decision**: The admin application owns configuration and creation. Add a separate, self-contained Lovelace build entry in the admin workspace, with a narrow HA Ingress adapter and shared invitation link/QR helpers. Distribute that resource with the add-on release and document installation in `DOCS.md`. The guest application needs no new route or permission.
+**Structure Decision**: The admin application owns configuration and creation. Add `/admin/qr/` as a bundled page with shared invitation link/QR helpers, and document embedding in `DOCS.md`. Keep the standalone Lovelace build for previously installed dashboards. The guest application needs no new route or permission.
 
 ## Design phases
 

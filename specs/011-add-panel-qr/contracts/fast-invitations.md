@@ -24,6 +24,10 @@ Example request body:
 
 ## Generate a fresh invitation
 
+The built-in invitation page reads `GET /api/v1/admin/invitations/fast/context` to obtain
+`{"user_id":"<verified administrator>"}`. This read is admin-only and non-cacheable; it never
+creates an invitation.
+
 `POST /api/v1/admin/invitations/fast` accepts an empty JSON object only; supplied keys are rejected, not ignored. In addition to existing auth and CSRF checks, it requires one `X-GuestPlayer-Expected-User` header matching the Supervisor-verified user ID, so a shared ingress cookie cannot silently attribute a trigger to a different browser user. The header is not a credential. The route uses the committed preset and writes one invitation per successful request. No invitation creation occurs on `GET`, card mount, or automatic retry.
 
 | Result | Contract |
