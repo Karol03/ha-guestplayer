@@ -28,7 +28,7 @@ class AutoCleaningUpdate(BaseModel):
             and self.delay_minutes is None
             and not (self.is_legacy_full_save and self.enabled is False)
         ):
-            raise ValueError("supply an add-on invitation delay")
+            raise ValueError("supply an Invitation delay")
         return self
 
     @property

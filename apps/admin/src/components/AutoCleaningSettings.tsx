@@ -123,11 +123,11 @@ export function AutoCleaningSettings({ fallbackFocus }: { fallbackFocus: () => H
       {!saved ? error ? <p className="error" role="alert">{error}</p> : <p role="status">Loading Auto-cleaning settings...</p>
         : <form className="generator" noValidate onSubmit={submit}>
           <div className="form-grid">
-            <label>Add-on invitation delay (minutes)
+            <label>Add-on created (min)
               <input type="number" min="1" max={maxDelay} step="1" value={draft.addon} disabled={saving}
                 onChange={(event) => setDraft({ ...draft, addon: event.target.value })} />
             </label>
-            <label>Dashboard invitation delay (minutes)
+            <label>Dashboard created (min)
               <input type="number" min="1" max={maxDelay} step="1" value={draft.dashboard} disabled={saving}
                 onChange={(event) => setDraft({ ...draft, dashboard: event.target.value })} />
             </label>

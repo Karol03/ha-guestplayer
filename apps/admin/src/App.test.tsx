@@ -144,8 +144,8 @@ test.each([
   fireEvent.click(toggle);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
   expect(dialog.getByText(/save both delays before/i)).toBeVisible();
-  const addon = dialog.getByLabelText("Add-on invitation delay (minutes)");
-  const dashboard = dialog.getByLabelText("Dashboard invitation delay (minutes)");
+  const addon = dialog.getByLabelText("Add-on created (min)");
+  const dashboard = dialog.getByLabelText("Dashboard created (min)");
   const submit = dialog.getByRole("button", { name: "Save Auto-cleaning settings" });
   fireEvent.change(addon, { target: { value: "15" } });
   fireEvent.change(dashboard, { target: { value: "5" } });
@@ -184,9 +184,9 @@ test("keeps the saved Auto-cleaning switch and delays after rejected changes", a
   const properties = footer.getByRole("button", { name: "Auto-cleaning properties" });
   fireEvent.click(properties);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  const delay = dialog.getByLabelText("Add-on invitation delay (minutes)");
+  const delay = dialog.getByLabelText("Add-on created (min)");
   fireEvent.change(delay, { target: { value: "30" } });
-  fireEvent.change(dialog.getByLabelText("Dashboard invitation delay (minutes)"), { target: { value: "10" } });
+  fireEvent.change(dialog.getByLabelText("Dashboard created (min)"), { target: { value: "10" } });
   save.mockResolvedValueOnce(reject());
   fireEvent.click(dialog.getByRole("button", { name: "Save Auto-cleaning settings" }));
   expect(await dialog.findByRole("alert")).toHaveTextContent("Configuration could not be saved.");
@@ -194,8 +194,8 @@ test("keeps the saved Auto-cleaning switch and delays after rejected changes", a
   fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
   fireEvent.click(properties);
   const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  expect(reopened.getByLabelText("Add-on invitation delay (minutes)")).toHaveValue(15);
-  expect(reopened.getByLabelText("Dashboard invitation delay (minutes)")).toHaveValue(5);
+  expect(reopened.getByLabelText("Add-on created (min)")).toHaveValue(15);
+  expect(reopened.getByLabelText("Dashboard created (min)")).toHaveValue(5);
 });
 
 test("shows the latest saved Auto-cleaning settings returned after a cross-session edit", async () => {
@@ -207,7 +207,7 @@ test("shows the latest saved Auto-cleaning settings returned after a cross-sessi
   await waitFor(() => expect(toggle).toBeChecked());
   fireEvent.click(properties);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  fireEvent.change(dialog.getByLabelText("Add-on invitation delay (minutes)"), { target: { value: "30" } });
+  fireEvent.change(dialog.getByLabelText("Add-on created (min)"), { target: { value: "30" } });
   save.mockResolvedValueOnce(Response.json({
     status: "saved", auto_cleaning: { enabled: false, delay_minutes: 30, dashboard_delay_minutes: 5 },
   }));
@@ -222,8 +222,8 @@ test("shows the latest saved Auto-cleaning settings returned after a cross-sessi
   await waitFor(() => expect(toggle).toBeChecked());
   fireEvent.click(properties);
   const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  expect(reopened.getByLabelText("Add-on invitation delay (minutes)")).toHaveValue(60);
-  expect(reopened.getByLabelText("Dashboard invitation delay (minutes)")).toHaveValue(10);
+  expect(reopened.getByLabelText("Add-on created (min)")).toHaveValue(60);
+  expect(reopened.getByLabelText("Dashboard created (min)")).toHaveValue(10);
 });
 
 function fixture() {
