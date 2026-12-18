@@ -4,7 +4,13 @@ import { apiClient } from "./apiClient";
 export type Privilege = InvitationPrivilege;
 export type ConnectionStatus = "unconfigured" | "connecting" | "connected" | "unavailable" | "auth_failed";
 export interface QueueItem { queue_item_id: string; position: number; title: string | null; artist: string | null }
-export interface SearchItem { result_id: string; can_queue: boolean; title: string | null; artist: string | null }
+export interface SearchItem {
+  result_id: string;
+  can_queue: boolean;
+  title: string | null;
+  artist: string | null;
+  has_artwork?: true;
+}
 export interface SearchResults {
   tracks: SearchItem[];
   artists: SearchItem[];
@@ -24,6 +30,8 @@ export const can = (privileges: Privilege[], privilege: Privilege) => privileges
 export const getPlayerState = () => apiClient<MaState>("/player/state");
 export const searchMusic = (q: string) =>
   apiClient<SearchResults>(`/player/search?q=${encodeURIComponent(q)}`);
+export const searchArtworkUrl = (resultId: string) =>
+  `/api/v1/player/search-artwork/${encodeURIComponent(resultId)}`;
 export const performAction = (action: string, params: Record<string, unknown> = {}) =>
   apiClient<ActionResult>("/player/actions", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, params }),

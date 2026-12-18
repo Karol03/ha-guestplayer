@@ -1,12 +1,14 @@
 import { test, expect } from "@playwright/test";
 
+const deviceToken = (label: string) => label.padEnd(86, "A");
+
 for (const { languages, lang, loading, volume } of [
   { languages: ["fr-FR", "pl-PL", "en-GB"], lang: "pl", loading: "Wczytywanie odtwarzacza...", volume: "Głośność odtwarzacza" },
   { languages: ["en-GB", "pl-PL"], lang: "en", loading: "Loading player...", volume: "Player volume" },
   { languages: ["fr-FR"], lang: "en", loading: "Loading player...", volume: "Player volume" },
 ]) {
   test(`starts in ${lang} for browser languages ${languages.join(", ")}`, async ({ context, page, baseURL }) => {
-    await context.addCookies([{ name: "gp_access", value: "e2e-player-volume-device-token", url: baseURL! }]);
+    await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-player-volume-device-token"), url: baseURL! }]);
     await page.addInitScript(tags => Object.defineProperty(navigator, "languages", { value: tags }), languages);
     let releaseSession!: () => void;
     const pendingSession = new Promise<void>(resolve => { releaseSession = resolve; });
@@ -24,7 +26,7 @@ for (const { languages, lang, loading, volume } of [
 }
 
 test("ignores a saved language on load and reload without overflowing on mobile", async ({ context, page, baseURL }) => {
-  await context.addCookies([{ name: "gp_access", value: "e2e-full-device-token", url: baseURL! }]);
+  await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-full-device-token"), url: baseURL! }]);
   await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["pl-PL"] }));
   await page.route("**/locale-test-setup", route => route.fulfill({ contentType: "text/html", body: "" }));
   await page.goto("/locale-test-setup");
@@ -48,7 +50,7 @@ test("preserves Polish text through real HTTP search and live WebSocket updates"
   const title = "Żółty liść";
   const artist = "Łąki Łan";
   const queuedTitle = "Gęślą przez Łódź";
-  await context.addCookies([{ name: "gp_access", value: "e2e-full-device-token", url: baseURL! }]);
+  await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-full-device-token"), url: baseURL! }]);
   await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["pl-PL"] }));
 
   const socketPromise = page.waitForEvent("websocket", socket => socket.url().endsWith("/api/v1/playback/ws"));
@@ -83,7 +85,7 @@ test("preserves Polish text through real HTTP search and live WebSocket updates"
 });
 
 test("categorizes real search results and adds a playlist without another search", async ({ context, page, baseURL }) => {
-  await context.addCookies([{ name: "gp_access", value: "e2e-noqueuevis-device-token", url: baseURL! }]);
+  await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-noqueuevis-device-token"), url: baseURL! }]);
   await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value: ["en-US"] }));
   await page.setViewportSize({ width: 320, height: 568 });
   const searches: string[] = [];
@@ -129,6 +131,81 @@ test("categorizes real search results and adds a playlist without another search
   await expect(page.getByRole("tab", { name: "Songs", selected: true })).toBeVisible();
 });
 
+for (const width of [320, 1024]) {
+  test(`keeps artwork in the leading search slot at ${width}px`, async ({ context, page, baseURL }) => {
+    await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-artwork-queue-device-token"), url: baseURL! }]);
+    await page.setViewportSize({ width, height: 768 });
+    let releaseArtwork!: () => void;
+    const pendingArt = new Promise<void>(resolve => { releaseArtwork = resolve; });
+    await page.route("**/api/v1/player/search-artwork/*", async route => {
+      await pendingArt;
+      await route.continue();
+    });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    const search = page.getByRole("searchbox");
+    const results = page.getByRole("list", { name: "Search results" });
+    try {
+      await search.fill("artwork search");
+      await search.press("Enter");
+      const row = results.getByRole("listitem").filter({ hasText: "Shared Artwork" }).first();
+      const slot = row.locator(".search-artwork");
+      const vinyl = slot.locator("svg");
+      const image = slot.locator("img");
+      await expect(vinyl).toBeVisible();
+      await expect(image).toBeHidden();
+      await expect(results.getByRole("listitem").filter({ hasText: "Missing Artwork" }).locator(".search-artwork svg")).toBeVisible();
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await row.scrollIntoViewIfNeeded();
+      const prior = await slot.boundingBox();
+      const text = await row.getByText("Shared Artwork").boundingBox();
+      expect(prior!.width).toBe(40);
+      expect(prior!.x + prior!.width).toBeLessThan(text!.x);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 320) {
+        const [action] = await Promise.all([
+          page.waitForResponse(item => new URL(item.url()).pathname === "/api/v1/player/actions"),
+          row.getByRole("button", { name: "Add" }).click(),
+        ]);
+        expect(await action.json()).toMatchObject({ applied: true });
+        await expect(page.getByRole("region", { name: "Queue", exact: true })
+          .getByText("Shared Artwork", { exact: true })).toBeVisible();
+        await expect(vinyl).toBeVisible();
+      }
+      releaseArtwork();
+      await expect(image).toBeVisible();
+      expect(await slot.boundingBox()).toEqual(prior);
+      await expect(vinyl).toHaveCount(0);
+      for (const category of ["Artists", "Playlists"]) {
+        await page.getByRole("tab", { name: category }).click();
+        await expect(results.locator(".search-artwork img")).toBeVisible();
+      }
+      for (const name of ["Queue", "Now playing"]) {
+        const region = page.getByRole("region", { name, exact: true });
+        await expect(region).toBeVisible();
+        await expect(region.locator(".search-artwork, img")).toHaveCount(0);
+      }
+    } finally {
+      releaseArtwork();
+    }
+  });
+}
+
+test("search-only guests can see artwork without queue controls", async ({ context, page, baseURL }) => {
+  await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-search-only-device-token"), url: baseURL! }]);
+  await page.goto("/");
+  const search = page.getByRole("searchbox");
+  await expect(search).toBeEditable();
+  await search.fill("artwork errors");
+  await search.press("Enter");
+  const failed = page.getByRole("listitem").filter({ hasText: "invalid-raster" });
+  await expect(failed.locator(".search-artwork svg")).toBeVisible();
+  await expect(failed.locator("img")).toHaveCount(0);
+  const delayed = page.getByRole("listitem").filter({ hasText: "delayed" });
+  await expect(delayed.locator(".search-artwork img")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+});
+
 test("player page is not available without an access token", async ({ page }) => {
   const response = await page.goto("/");
   expect(response?.status()).toBe(404);
@@ -146,7 +223,7 @@ test("invalid invitation is refused without a cookie", async ({ request }) => {
 
 test("revoked device token cannot use the player API", async ({ request }) => {
   const response = await request.get("/api/v1/session", {
-    headers: { Cookie: "gp_access=e2e-inactive-device-token" },
+    headers: { Cookie: `gp_access=${deviceToken("e2e-inactive-device-token")}` },
   });
   expect(response.status()).toBe(401);
 });
@@ -166,7 +243,7 @@ const privilegeScenarios = [
 for (const scenario of privilegeScenarios) {
   test(`sections follow privileges for ${scenario.token}`, async ({ browser }) => {
     const context = await browser.newContext({ baseURL: "http://127.0.0.1:8000" });
-    await context.addCookies([{ name: "gp_access", value: scenario.token, url: "http://127.0.0.1:8000" }]);
+    await context.addCookies([{ name: "gp_access", value: deviceToken(scenario.token), url: "http://127.0.0.1:8000" }]);
     const page = await context.newPage();
     await page.goto("/");
     await expect(page.getByLabel("Playback controls")).toBeVisible();
@@ -182,7 +259,7 @@ for (const viewport of viewports) {
       viewport: { width: viewport.width, height: viewport.height },
       baseURL: "http://127.0.0.1:8000",
     });
-    await context.addCookies([{ name: "gp_access", value: "e2e-player-volume-device-token", url: "http://127.0.0.1:8000" }]);
+    await context.addCookies([{ name: "gp_access", value: deviceToken("e2e-player-volume-device-token"), url: "http://127.0.0.1:8000" }]);
     const page = await context.newPage();
     await page.goto("/");
     const volume = page.getByLabel("Player volume");

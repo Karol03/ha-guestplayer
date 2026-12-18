@@ -1,6 +1,11 @@
+import asyncio
+
+import httpx
 import pytest
 from app.guest_app import app
+from app.services import search_artwork
 from conftest import connected_state
+from fake_music_assistant import BLUE_ART, RED_ART
 from fastapi.testclient import TestClient
 
 
@@ -31,6 +36,133 @@ def test_search_returns_artist_bucket_without_removing_albums(fake_ma, issue_acc
     [args] = fake_ma.commands_named("music/search")
     assert set(args["media_types"]) == {"track", "album", "playlist", "artist"}
     assert args["search_query"] == "mixed search"
+
+
+def test_search_offers_artwork_only_to_searching_device(fake_ma, issue_access) -> None:
+    headers = issue_access(["search"])[0]
+    other_device = issue_access(["search"])[0]
+    without_search = issue_access(["queue_add"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        result = client.get("/api/v1/player/search?q=artwork+search", headers=headers)
+        found = result.json()
+        red, blue, missing, unsupported = found["tracks"]
+        [artist] = found["artists"]
+        [playlist] = found["playlists"]
+        [album] = found["albums"]
+        assert red["title"] == blue["title"]
+        assert not artist["can_queue"]
+        assert all("has_artwork" not in item for item in (album, missing, unsupported))
+        assert all(private not in result.text for private in ("/private/artwork", "red-art", "blue-art"))
+        assert not fake_ma.artwork_requests
+
+        for item, image in ((red, RED_ART), (blue, BLUE_ART), (artist, BLUE_ART), (playlist, RED_ART)):
+            assert item["has_artwork"] is True
+            url = f"/api/v1/player/search-artwork/{item['result_id']}"
+            response = client.get(url, headers=headers)
+            assert response.status_code == 200 and response.content == image
+            assert response.headers["content-type"] == "image/png"
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["cache-control"] == "private, no-store"
+        assert client.get(url).status_code == 401
+        assert client.get(url, headers=without_search).status_code == 403
+        assert client.get(url, headers=other_device).status_code == 404
+        assert len(fake_ma.artwork_requests) == 4
+
+
+def test_search_artwork_rejects_unavailable_upstream_responses(fake_ma, issue_access) -> None:
+    headers = issue_access(["search"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        tracks = client.get("/api/v1/player/search?q=artwork+errors", headers=headers).json()["tracks"]
+        for item in tracks[:4]:
+            assert item["has_artwork"] is True
+            response = client.get(f"/api/v1/player/search-artwork/{item['result_id']}", headers=headers)
+            assert response.status_code == 404
+            assert response.json()["error"]["message"] == "artwork unavailable"
+        assert len(fake_ma.artwork_requests) == 4
+
+
+def test_search_artwork_deadline_returns_not_found_and_frees_capacity(fake_ma, issue_access, monkeypatch) -> None:
+    headers = issue_access(["search"])[0]
+    monkeypatch.setattr(search_artwork, "MAX_FETCHES", 1)
+    monkeypatch.setattr(search_artwork, "FETCH_TIMEOUT_SECONDS", 0.05)
+
+    async def fetch_raster(url: str) -> tuple[str, bytes]:
+        if "/delayed?" in url:
+            await asyncio.sleep(1)
+        return "image/png", RED_ART
+
+    monkeypatch.setattr(search_artwork, "_fetch_raster", fetch_raster)
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        [_, _, _, _, delayed] = client.get(
+            "/api/v1/player/search?q=artwork+errors", headers=headers,
+        ).json()["tracks"]
+        [ready, *_] = client.get("/api/v1/player/search?q=artwork+search", headers=headers).json()["tracks"]
+        prefix = "/api/v1/player/search-artwork/"
+        timeout = client.get(prefix + delayed["result_id"], headers=headers)
+        assert timeout.status_code == 404
+        assert timeout.json()["error"]["message"] == "artwork unavailable"
+        response = client.get(prefix + ready["result_id"], headers=headers)
+        assert response.status_code == 200 and response.content == RED_ART
+
+
+def test_search_artwork_saturation_does_not_start_another_fetch(fake_ma, issue_access, monkeypatch) -> None:
+    headers = issue_access(["search"])[0]
+    monkeypatch.setattr(search_artwork, "MAX_FETCHES", 1)
+
+    async def exercise(first_url: str, second_url: str) -> None:
+        entered, release = asyncio.Event(), asyncio.Event()
+        upstream_calls: list[str] = []
+
+        async def fetch_raster(url: str) -> tuple[str, bytes]:
+            upstream_calls.append(url)
+            if len(upstream_calls) == 1:
+                entered.set()
+                await release.wait()
+            return "image/png", RED_ART
+
+        monkeypatch.setattr(search_artwork, "_fetch_raster", fetch_raster)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=headers,
+        ) as client:
+            in_flight = asyncio.create_task(client.get(first_url))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                response = await client.get(second_url)
+                assert response.status_code == 429
+                assert response.json()["error"]["code"] == "rate_limited"
+                assert len(upstream_calls) == 1
+            finally:
+                release.set()
+                completed = await in_flight
+            assert completed.status_code == 200
+
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        [first, second, *_] = client.get("/api/v1/player/search?q=artwork+search", headers=headers).json()["tracks"]
+        prefix = "/api/v1/player/search-artwork/"
+        assert client.portal is not None
+        client.portal.call(exercise, prefix + first["result_id"], prefix + second["result_id"])
+
+
+def test_search_artwork_expires_and_evicts_oldest_offer(fake_ma, issue_access, monkeypatch) -> None:
+    stamp = 0.0
+    monkeypatch.setattr(search_artwork, "monotonic", lambda: stamp)
+    monkeypatch.setattr(search_artwork, "MAX_OFFERS", 4)
+    headers = issue_access(["search"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        query = "/api/v1/player/search?q=artwork+search"
+        first = client.get(query, headers=headers).json()["tracks"][0]
+        second = client.get(query, headers=headers).json()["tracks"][0]
+        prefix = "/api/v1/player/search-artwork/"
+        assert client.get(prefix + first["result_id"], headers=headers).status_code == 404
+        assert client.get(prefix + second["result_id"], headers=headers).status_code == 200
+        stamp += search_artwork.OFFER_TTL_SECONDS
+        assert client.get(prefix + second["result_id"], headers=headers).status_code == 404
+        assert len(fake_ma.artwork_requests) == 1
 
 
 def test_search_preserves_polish_input_and_metadata(fake_ma, issue_access, monkeypatch) -> None:

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMessages } from "../localization/LocaleProvider";
-import { searchMusic } from "../services/playerApi";
+import { searchArtworkUrl, searchMusic } from "../services/playerApi";
 import type { SearchResults } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
 import { SongList } from "./SongList";
@@ -18,6 +18,23 @@ const categories = [
 ] as const;
 type Category = typeof categories[number]["key"];
 type SearchState = { status: "idle" | "loading" | "error" } | { status: "done"; results: SearchResults };
+
+function SearchArtwork({ src }: { src?: string }) {
+  const [state, setState] = useState<"pending" | "loaded" | "failed">("pending");
+  return <div className="search-artwork" aria-hidden="true">
+    {state !== "loaded" && <svg viewBox="0 0 32 32" focusable="false">
+      <circle cx="16" cy="16" r="15" />
+      <circle cx="16" cy="16" r="11" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
+      <circle cx="16" cy="16" r="8" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
+      <circle cx="16" cy="16" r="5" fill="var(--red)" />
+      <circle cx="16" cy="16" r="1.5" fill="var(--cream)" />
+    </svg>}
+    {src && state !== "failed" && <img
+      src={src} alt="" hidden={state !== "loaded"}
+      onLoad={() => setState("loaded")} onError={() => setState("failed")}
+    />}
+  </div>;
+}
 
 export function SearchAdd({ canAdd, disabled, onAction }: Props) {
   const text = useMessages();
@@ -105,7 +122,8 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
       >
         {category === key && (results[bucket].length === 0
           ? <p role="status" className="notice">{hasMatches ? text[empty] : text.noResults}</p>
-          : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song" key={item.result_id}>
+          : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song search-result" key={item.result_id}>
+            <SearchArtwork src={item.has_artwork ? searchArtworkUrl(item.result_id) : undefined} />
             <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
             {canAdd && item.can_queue && <div className="song-actions">
               <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { result_id: item.result_id, mode: "end" })}><PlayerIcon name="add" /></button>

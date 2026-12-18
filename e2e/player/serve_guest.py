@@ -1,7 +1,7 @@
 import os
 
 import uvicorn
-from fake_music_assistant import FakeMusicAssistant
+from fake_music_assistant import ARTWORK_TRACK_URI, FakeMusicAssistant
 
 QUERY = "Zażółć gęślą jaźń + & %"
 URI = "library://track/polish-fixture"
@@ -26,14 +26,17 @@ class PlayerMusicAssistant(FakeMusicAssistant):
                 self.items = items
                 await self._broadcast("queue_items_updated", object_id="p1")
         await super()._handle_command(ws, message)
-        if command == "player_queues/play_media" and args.get("media") == URI:
+        if command == "player_queues/play_media" and args.get("media") in (URI, ARTWORK_TRACK_URI):
             await self._broadcast("queue_items_updated", object_id="p1")
 
     def _make_added_item(self, uri: str) -> dict:
         if uri == URI:
             return {"queue_item_id": QUEUE_ITEM_ID, "name": "Gęślą przez Łódź",
                     "media_item": {"artists": [ARTIST]}}
-        return super()._make_added_item(uri)
+        item = super()._make_added_item(uri)
+        if uri == ARTWORK_TRACK_URI:
+            item["name"] = "Shared Artwork"
+        return item
 
 if __name__ == "__main__":
     fake = PlayerMusicAssistant()

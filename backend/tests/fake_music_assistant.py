@@ -1,10 +1,32 @@
 import asyncio
 import json
 import threading
+import zlib
+from http import HTTPStatus
 from itertools import count
+from struct import pack
 
 from websockets.asyncio.server import serve
+from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
+
+
+def _pixel_png(rgb: bytes) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return pack(">I", len(data)) + kind + data + pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\0" + rgb)) + chunk(b"IEND", b""))
+
+
+RED_ART = _pixel_png(b"\xff\x00\x00")
+BLUE_ART = _pixel_png(b"\x00\x00\xff")
+ARTWORK_TRACK_URI = "library://track/artwork-red"
+
+
+def _artwork_metadata(proxy_id: str) -> dict:
+    return {"images": [{"type": "thumb", "proxy_id": proxy_id, "path": "/private/artwork"}]}
 
 
 class FakeMusicAssistant:
@@ -15,6 +37,7 @@ class FakeMusicAssistant:
     def __init__(self) -> None:
         self.commands: list[tuple[str, dict]] = []
         self.fail_commands: set[str] = set()
+        self.artwork_requests: list[str] = []
         self.players = [{"player_id": "p1", "display_name": "Kitchen", "available": True,
                          "playback_state": "paused", "volume_level": 30, "volume_muted": False}]
         self.queue = {"queue_id": "p1", "elapsed_time": 5, "current_item": {
@@ -79,6 +102,27 @@ class FakeMusicAssistant:
                 "artist only": {"artists": [artist]},
                 "album only": {"albums": [album]},
                 "no match": {},
+                "artwork search": {
+                    "tracks": [
+                        {"uri": ARTWORK_TRACK_URI, "name": "Shared Artwork",
+                         "metadata": _artwork_metadata("red-art")},
+                        {"uri": "library://track/3", "name": "Shared Artwork",
+                         "album": {"metadata": _artwork_metadata("blue-art")}},
+                        {"uri": "library://track/4", "name": "Missing Artwork"},
+                        {"uri": "library://track/5", "name": "Unsupported Artwork",
+                         "metadata": _artwork_metadata("/private/artwork")},
+                    ],
+                    "artists": [{**artist, "metadata": _artwork_metadata("blue-art")}],
+                    "albums": [{**album, "metadata": _artwork_metadata("red-art")}],
+                    "playlists": [{"uri": "library://playlist/4", "name": "Guest Mix",
+                                   "metadata": _artwork_metadata("red-art")}],
+                },
+                "artwork errors": {
+                    "tracks": [
+                        {"name": name, "metadata": _artwork_metadata(name)}
+                        for name in ("missing", "redirect", "invalid-raster", "oversized", "delayed")
+                    ],
+                },
             }
             if query in categorized:
                 return {"message_id": mid, "result": categorized[query]}
@@ -115,8 +159,36 @@ class FakeMusicAssistant:
         self._call(self._serve())
 
     async def _serve(self) -> None:
-        self._server = await serve(self._handler, "127.0.0.1", self.port)
+        self._server = await serve(
+            self._handler, "127.0.0.1", self.port, process_request=self._artwork_response,
+        )
         self.port = self._server.sockets[0].getsockname()[1]
+
+    async def _artwork_response(self, connection, request) -> Response | None:
+        if not request.path.startswith("/imageproxy/"):
+            return None
+        self.artwork_requests.append(request.path)
+        path, _, query = request.path.partition("?")
+        proxy_id = path.removeprefix("/imageproxy/")
+        if query != "size=80&fmt=jpeg":
+            return connection.respond(HTTPStatus.BAD_REQUEST, "Unexpected rendition")
+        if proxy_id == "redirect":
+            response = connection.respond(HTTPStatus.FOUND, "Redirect")
+            response.headers["Location"] = "/imageproxy/red-art?size=80&fmt=jpeg"
+            return response
+        if proxy_id == "delayed":
+            await asyncio.sleep(0.5)
+        body = {
+            "red-art": RED_ART, "blue-art": BLUE_ART, "invalid-raster": b"not an image",
+            "delayed": RED_ART,
+        }.get(proxy_id)
+        if proxy_id == "oversized":
+            body = RED_ART + bytes(256 * 1024)
+        if body is None:
+            return connection.respond(HTTPStatus.NOT_FOUND, "Missing")
+        return Response(200, "OK", Headers({
+            "Content-Type": "image/png", "Content-Length": str(len(body)), "Connection": "close",
+        }), body)
 
     async def _broadcast(self, event: str, data=None, object_id: str | None = None) -> None:
         payload = json.dumps({"event": event, "object_id": object_id, "data": data})

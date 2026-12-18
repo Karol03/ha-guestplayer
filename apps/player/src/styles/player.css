@@ -158,6 +158,21 @@
   border-bottom: 1px solid var(--line);
 }
 .song.numbered { grid-template-columns: auto minmax(0, 1fr) auto; }
+.song.search-result { grid-template-columns: auto minmax(0, 1fr) auto; }
+.search-result .song-text { overflow-wrap: anywhere; }
+.search-artwork {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--cream);
+  color: var(--ink);
+  overflow: hidden;
+}
+.player .search-artwork svg { width: 30px; height: 30px; }
+.search-artwork img { width: 100%; height: 100%; object-fit: cover; }
 .song-text b { font-size: 1.12rem; letter-spacing: -.03em; }
 .song-text span { display: block; font: .9rem/1.4 system-ui, sans-serif; }
 .song-actions { display: flex; align-items: center; }

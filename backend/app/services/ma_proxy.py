@@ -26,6 +26,7 @@ from app.services.music_assistant import (
     MusicAssistantUnavailable,
 )
 from app.services.rate_limit import RateLimited, SlidingWindowLimiter
+from app.services.search_artwork import ArtworkOffers, thumbnail_id
 
 logger = logging.getLogger("guestplayer.ma_proxy")
 
@@ -243,6 +244,7 @@ class MusicAssistantProxy:
         self.subscribers: list[Subscriber] = []
         # device id -> {uri: monotonic time search returned it}
         self._offered: dict[str, OrderedDict[str, tuple[float, str]]] = {}
+        self._artwork_offers = ArtworkOffers()
         self.search_limiter = SlidingWindowLimiter(SEARCHES_PER_MINUTE, 60.0)
         self.action_limiter = SlidingWindowLimiter(ACTIONS_PER_MINUTE, 60.0)
         # device id -> monotonic time of its last accepted action
@@ -267,6 +269,7 @@ class MusicAssistantProxy:
 
     async def stop(self) -> None:
         await self.client.stop()
+        self._artwork_offers.clear()
         self._reset_state()
 
     def _reset_state(self) -> None:
@@ -527,12 +530,22 @@ class MusicAssistantProxy:
                              and is_library_uri(uri, media_type=key[:-1]))
                 if can_queue:
                     offers[result_id] = uri
-                found[key].append({
+                projected = {
                     "result_id": result_id, "can_queue": can_queue,
                     "title": item.get("name"), "artist": _artist(item),
-                })
+                }
+                if key != "albums":
+                    artwork = thumbnail_id(item)
+                    if artwork is None and key == "tracks":
+                        artwork = thumbnail_id(item.get("album"))
+                    if artwork and self._artwork_offers.remember(device["device_id"], result_id, artwork):
+                        projected["has_artwork"] = True
+                found[key].append(projected)
         self._remember_offers(device["device_id"], offers)
         return found
+
+    async def search_artwork(self, device_id: str, result_id: str) -> tuple[str, bytes] | None:
+        return await self._artwork_offers.fetch(device_id, result_id, self.client.options.url)
 
     def _remember_offers(self, device_id: str, offers: dict[str, str]) -> None:
         stamp = time.monotonic()

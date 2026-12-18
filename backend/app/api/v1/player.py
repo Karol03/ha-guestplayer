@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.origin import require_csrf
 from app.auth.session import require_player
 from app.services.ma_proxy import PLAYER_ACTIONS, InvalidParams, RateLimited, ma_proxy
 from app.services.music_assistant import MusicAssistantError
+from app.services.search_artwork import ArtworkBusy
 
 router = APIRouter(prefix="/api/v1/player", tags=["player"])
 
@@ -58,6 +59,19 @@ async def player_search(device: Device, q: str = Query("", max_length=200)) -> d
         raise _too_many(exc) from exc
     except MusicAssistantError as exc:
         raise HTTPException(502, {"code": "search_failed", "message": "music search failed"}) from exc
+
+
+@router.get("/search-artwork/{result_id}")
+async def player_search_artwork(request: Request, result_id: str) -> Response:
+    device = require_player(request, "search")
+    try:
+        artwork = await ma_proxy.search_artwork(device["device_id"], result_id)
+    except ArtworkBusy as exc:
+        raise HTTPException(429, {"code": "rate_limited", "message": "too many requests"}) from exc
+    if artwork is None:
+        raise HTTPException(404, {"code": "not_found", "message": "artwork unavailable"})
+    media_type, data = artwork
+    return Response(data, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 def _too_many(exc: RateLimited) -> HTTPException:

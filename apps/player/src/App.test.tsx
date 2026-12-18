@@ -395,6 +395,116 @@ test("defaults to Songs and switches result types without another search", async
   expect(fetchMock.mock.calls.filter(([url]) => url.includes("/player/search"))).toHaveLength(1);
 });
 
+test("associates decorative artwork with the active result and drops it when the query changes", async () => {
+  const fetchMock = stubApi(["search"]);
+  const base = fetchMock.getMockImplementation()!;
+  const withArtwork = {
+    tracks: [
+      ...mixedResults.tracks.map(item => ({ ...item, has_artwork: true })),
+      { ...mixedResults.tracks[0], result_id: "duplicate-title", has_artwork: true },
+    ],
+    artists: mixedResults.artists.map(item => ({ ...item, has_artwork: true })),
+    playlists: mixedResults.playlists.map(item => ({ ...item, has_artwork: true })),
+    albums: mixedResults.albums,
+  };
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.endsWith("q=artwork")) return Response.json(withArtwork);
+    if (url.endsWith("q=replacement")) return Response.json(mixedResults);
+    return base(url, init);
+  });
+  const { container } = render(<App initialLocale="en" />);
+  await connect();
+  const input = await screen.findByRole("searchbox");
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(screen.getByRole("search"));
+  };
+  const images = () => [...container.querySelectorAll<HTMLImageElement>(".search-artwork img")];
+  const expectSources = (ids: string[]) => {
+    expect(images().map(img => img.getAttribute("src"))).toEqual(
+      ids.map(id => `/api/v1/player/search-artwork/${id}`),
+    );
+    for (const img of images()) {
+      expect(img).toHaveAttribute("alt", "");
+      expect(img.tabIndex).toBe(-1);
+    }
+  };
+  submit("artwork");
+  await screen.findByRole("tabpanel", { name: "Songs" });
+  expectSources(["track-result", "duplicate-title"]);
+  fireEvent.click(screen.getByRole("tab", { name: "Artists" }));
+  expectSources(["artist-result"]);
+  fireEvent.click(screen.getByRole("tab", { name: "Playlists" }));
+  expectSources(["playlist-result"]);
+
+  const previous = images()[0];
+  submit("replacement");
+  await screen.findByText("Guest Mix");
+  fireEvent.load(previous);
+  expectSources([]);
+  fireEvent.change(input, { target: { value: "" } });
+  expect(container.querySelector(".search-artwork")).not.toBeInTheDocument();
+});
+
+test("keeps the vinyl placeholder during loading and on failure without blocking queue actions", async () => {
+  const fetchMock = stubApi(["search", "queue_add", "queue_visibility"], {
+    ...maState, track: { ...maState.track, title: "Shared Name" },
+  });
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.endsWith("q=artwork")) return Response.json({
+      ...emptyResults, tracks: [
+        { ...mixedResults.tracks[0], has_artwork: true },
+        { ...mixedResults.tracks[0], result_id: "missing", title: "Missing Artwork" },
+      ],
+    });
+    if (url.endsWith("q=empty")) return Response.json(emptyResults);
+    if (url.endsWith("q=error")) return new Response(null, { status: 502 });
+    return base(url, init);
+  });
+  const { container } = render(<App initialLocale="en" />);
+  await connect();
+  const input = await screen.findByRole("searchbox");
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(screen.getByRole("search"));
+  };
+  const vinyl = (row: Element) => row.querySelector(".search-artwork svg");
+  submit("artwork");
+  const [available, missing] = within(await screen.findByRole("list", { name: "Search results" })).getAllByRole("listitem");
+  const image = available.querySelector("img")!;
+  expect(image).not.toBeVisible();
+  expect(vinyl(available)).toBeVisible();
+  expect(vinyl(missing)).toBeVisible();
+  expect(missing.querySelector("img")).not.toBeInTheDocument();
+  fireEvent.click(within(available).getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(actions(fetchMock)).toEqual([
+    { action: "add_to_queue", params: { result_id: "track-result", mode: "end" } },
+  ]));
+  fireEvent.error(image);
+  expect(image).not.toBeInTheDocument();
+  expect(vinyl(available)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  submit("empty");
+  expect(container.querySelector(".search-artwork")).not.toBeInTheDocument();
+  expect(await screen.findByText("No results found.")).toBeVisible();
+  expect(container.querySelector(".search-artwork")).not.toBeInTheDocument();
+  submit("artwork");
+  const [newRow] = within(await screen.findByRole("list", { name: "Search results" })).getAllByRole("listitem");
+  const newImage = newRow.querySelector("img")!;
+  expect(vinyl(newRow)).toBeVisible();
+  fireEvent.load(newImage);
+  expect(newImage).toBeVisible();
+  expect(vinyl(newRow)).not.toBeInTheDocument();
+  for (const name of ["Queue", "Now playing"]) {
+    expect(screen.getByRole("region", { name, exact: true }).querySelector(".search-artwork")).not.toBeInTheDocument();
+  }
+  submit("error");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Search failed.");
+  expect(container.querySelector(".search-artwork")).not.toBeInTheDocument();
+});
+
 test.each([
   ["en", "Songs", "Artists", "No matching songs.", "No results found.", "Search failed."],
   ["pl", "Utwory", "Wykonawcy", "Brak pasujących utworów.", "Brak wyników.", "Wyszukiwanie nie powiodło się."],
