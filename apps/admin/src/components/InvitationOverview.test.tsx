@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { AdminDevice, AdminInvitation } from "@guestplayer/shared";
-import { DeviceDetails } from "./AdminItemDetails";
+import { DeviceSummary } from "./AdminItemDetails";
 import { InvitationOverview } from "./InvitationOverview";
 
 const now = Date.parse("2026-12-18T12:00:00Z");
@@ -28,12 +28,15 @@ test("groups every device by invitation and displays recorded usage and local st
         { ...device, id: "unmatched", invitation_id: "gone", name: "Legacy device", device_summary: null },
       ],
     }}
-    loading={false} error="" onRetry={vi.fn()} onInvitation={vi.fn()} onDevice={onDevice} now={now}
+    loading={false} error="" onRetry={vi.fn()} onPermissions={vi.fn()} onInvitationAction={vi.fn()} onDevice={onDevice} now={now}
   />);
   const group = within(screen.getByRole("article", { name: "Invitation first" }));
   expect(group.getByText("7 / 16")).toBeVisible();
-  expect(group.getAllByRole("button", { name: /Pixel 8/ })).toHaveLength(17);
-  fireEvent.click(group.getByRole("button", { name: "Pixel 8, Deactivated" }));
+  const tiles = group.getAllByRole("button", { name: "Pixel 8 · Android 15 · Chrome 08:05 18-12-2026" });
+  expect(tiles).toHaveLength(17);
+  expect(tiles[0].children).toHaveLength(3);
+  expect(tiles[0].querySelector("svg")).toBeVisible();
+  fireEvent.click(tiles[0]);
   expect(onDevice).toHaveBeenCalledWith("device-0");
   expect(within(screen.getByRole("article", { name: "Invitation future" })).getByText("Scheduled")).toBeVisible();
   expect(within(screen.getByRole("article", { name: "Invitation past" })).getByText("Expired")).toBeVisible();
@@ -43,23 +46,26 @@ test("groups every device by invitation and displays recorded usage and local st
 test("keeps failed overview reads distinct from an empty overview and offers retry", () => {
   const retry = vi.fn();
   render(<InvitationOverview data={null} loading={false} error="Could not load"
-    onRetry={retry} onInvitation={vi.fn()} onDevice={vi.fn()} />);
+    onRetry={retry} onPermissions={vi.fn()} onInvitationAction={vi.fn()} onDevice={vi.fn()} />);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load");
   expect(screen.queryByText("No invitations are available.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledOnce();
 });
 
-test("shows device versions, local join time and the key for duplicate models", () => {
-  const { rerender } = render(<DeviceDetails device={device} />);
-  expect(screen.getByText("Android 15 · Chrome 131")).toBeVisible();
+test("shows the system version and local join time without browser version or extra details", () => {
+  const { rerender, container } = render(<DeviceSummary device={device} />);
+  expect(screen.getByText("Pixel 8 · Android 15 · Chrome")).toBeVisible();
   expect(screen.getByText("08:05 18-12-2026")).toBeVisible();
-  expect(screen.getByText("key-1")).toBeVisible();
-  rerender(<DeviceDetails device={{
+  expect(container).not.toHaveTextContent(/131|key-1|Active|first/);
+  rerender(<DeviceSummary device={{
+    ...device, device_summary: { model: null, system: "Android", system_version: null, browser: null, browser_version: "131" },
+  }} />);
+  expect(screen.getByText("Unknown · Android · Unknown")).toBeVisible();
+  rerender(<DeviceSummary device={{
     ...device, name: "Legacy label", key: "legacy-key", device_summary: null,
     created_at: "2026-02-30T09:05:00Z",
   }} />);
   expect(screen.getByText("Legacy label")).toBeVisible();
-  expect(screen.getByText("legacy-key")).toBeVisible();
   expect(screen.getByText("Unknown join time")).toBeVisible();
 });

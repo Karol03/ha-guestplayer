@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import type { AdminDevice, AdminInvitation } from "@guestplayer/shared";
-import { deviceName, deviceState, formatJoined, formatValidity, invitationStatus, privilegeLabels } from "./invitationOverviewModel";
+import { AdminIcon } from "./AdminDialog";
+import { deviceDescription, deviceIcon, formatJoined, privilegeLabels } from "./invitationOverviewModel";
 
 export function DetailList({ rows }: { rows: Array<[string, ReactNode]> }) {
   return <dl className="detail-list">
@@ -8,46 +9,20 @@ export function DetailList({ rows }: { rows: Array<[string, ReactNode]> }) {
   </dl>;
 }
 
-function formatDetail(name: string | null, version: string | null) {
-  return name ? `${name}${version ? ` ${version}` : ""}` : "Unknown";
-}
-
-export function DeviceDetails({ device }: { device: AdminDevice }) {
-  const summary = device.device_summary;
-  const state = deviceState(device);
+export function DeviceSummary({ device }: { device: AdminDevice }) {
   return <>
-    <h3>{deviceName(device)}</h3>
-    {summary && <p>{formatDetail(summary.system, summary.system_version)} &middot; {formatDetail(summary.browser, summary.browser_version)}</p>}
-    <DetailList rows={[
-      ["Access", <span className="badge" data-state={state}>{state}</span>],
-      ["Joined", formatJoined(device)],
-      ["Key", <code>{device.key}</code>],
-      ["Invitation", device.invitation_id ?? "No invitation recorded"],
-    ]} />
+    <AdminIcon name={deviceIcon(device)} />
+    <span>{deviceDescription(device)}</span>
+    <span className="device-joined">{formatJoined(device)}</span>
   </>;
 }
 
-export function InvitationDetails({ invitation, awaitingRefresh = false }: {
-  invitation: AdminInvitation;
-  awaitingRefresh?: boolean;
-}) {
-  const status = awaitingRefresh ? "Awaiting refresh" : invitationStatus(invitation, Date.now());
-  return <>
-    <DetailList rows={[
-      ["Invitation ID", <code>{invitation.id}</code>],
-      ["Start", formatValidity(invitation.start_at)],
-      ["End", formatValidity(invitation.end_at)],
-      ["Usage", `${invitation.usage_count} / ${invitation.usage_limit}`],
-      ["Status", <span className="badge" data-state={status}>{status}</span>],
-    ]} />
-    {awaitingRefresh && <p>Refresh the overview before taking another action on this invitation.</p>}
-    <h3>Permissions</h3>
-    {invitation.privileges.length
-      ? <ul className="permission-list">{invitation.privileges.map((privilege) => (
-        <li key={privilege}>{privilegeLabels[privilege] ?? privilege}</li>
-      ))}</ul>
-      : <p>None</p>}
-  </>;
+export function InvitationPermissions({ privileges }: { privileges: AdminInvitation["privileges"] }) {
+  return privileges.length
+    ? <ul className="permission-list">{privileges.map((privilege) => (
+      <li key={privilege}>{privilegeLabels[privilege] ?? privilege}</li>
+    ))}</ul>
+    : <p>None</p>;
 }
 
 export type AdminAction = "deactivate-device" | "deactivate-invitation" | "delete-invitation";

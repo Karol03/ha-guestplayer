@@ -109,10 +109,10 @@ body {
 .badge::before { content: ""; width: 7px; height: 7px; flex: none; background: currentColor; border-radius: 50%; }
 .badge[data-state="Active"], .badge[data-state="Healthy"] { color: var(--accent); }
 .badge[data-state="Scheduled"], .badge[data-state="Full"], .badge[data-state="Degraded"] { color: var(--warning); }
-.badge[data-state="Deactivated"], .badge[data-state="Unavailable"] { color: var(--danger); }
+.badge[data-state="Unavailable"] { color: var(--danger); }
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
   align-content: start;
   gap: 7px;
   min-height: 132px;
@@ -122,16 +122,19 @@ body {
   border-top: 1px solid var(--line);
   scrollbar-width: thin;
 }
-.device-tile {
+.device-tile, .device-summary {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.device-tile {
   min-width: 0;
   min-height: 68px;
   padding: 5px 3px;
-  overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--soft);
@@ -139,9 +142,8 @@ body {
   line-height: 1.15;
 }
 .device-tile:hover { border-color: var(--accent); background: var(--accent-bg); }
-.device-tile svg { color: var(--muted); }
-.device-tile .badge { font-size: 10px; }
-.device-tile .badge::before { width: 5px; height: 5px; }
+.device-tile svg, .device-summary svg, .device-joined { color: var(--muted); }
+.device-joined { font-variant-numeric: tabular-nums; }
 .waiting-state {
   display: grid;
   place-items: center;
@@ -152,7 +154,7 @@ body {
   text-align: center;
 }
 .unmatched-devices { margin-top: 15px; }
-.unmatched-devices .device-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); min-height: 0; }
+.unmatched-devices .device-grid { min-height: 0; }
 .unmatched-devices h3 { margin-bottom: 8px; font-size: 14px; }
 .new-invitation {
   display: flex;

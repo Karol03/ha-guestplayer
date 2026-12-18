@@ -2,10 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import type { InvitationCreateRequest } from "@guestplayer/shared";
 import { HealthControl, PlayerAvailability } from "./components/AdminControls";
 import { AdminDialog, AdminIcon } from "./components/AdminDialog";
-import { AccessConfirmation, DeviceDetails, InvitationDetails, actionLabels, type AdminAction } from "./components/AdminItemDetails";
+import { AccessConfirmation, DeviceSummary, InvitationPermissions, actionLabels, type AdminAction } from "./components/AdminItemDetails";
 import { InvitationGenerator } from "./components/InvitationGenerator";
 import { InvitationOverview } from "./components/InvitationOverview";
-import { deviceName, invitationAction } from "./components/invitationOverviewModel";
+import { deviceName } from "./components/invitationOverviewModel";
 import { createInvitation, deactivateDevice, deactivateInvitation, deleteInvitation } from "./services/adminApi";
 import { useAdminOverview } from "./services/useAdminOverview";
 
@@ -28,8 +28,6 @@ export function App() {
 
   const device = selection?.kind === "device" ? data?.devices.find((item) => item.id === selection.id) : undefined;
   const invitation = selection?.kind === "invitation" ? data?.invitations.find((item) => item.id === selection.id) : undefined;
-  const staleInvitation = invitation ? awaitingRefresh.has(invitation.id) : false;
-  const availableAction = invitation && !staleInvitation && invitationAction(invitation);
   const action = selection?.action;
   const inlineError = accessNotice?.error && accessNotice.selection === selection ? accessNotice.text : "";
 
@@ -106,7 +104,7 @@ export function App() {
   }
 
   const dialogTitle = action ? `${actionLabels[action]}?`
-    : selection?.kind === "device" ? "Device details" : "Invitation details";
+    : selection?.kind === "device" ? "Device details" : "Permissions";
 
   return (
     <div className="admin">
@@ -126,7 +124,9 @@ export function App() {
         ))}
         <InvitationOverview data={data} partial={partial} awaitingRefresh={awaitingRefresh}
           loading={loading} error={error} onRetry={() => void refresh()}
-          onInvitation={(id) => setSelection({ kind: "invitation", id })} onDevice={(id) => setSelection({ kind: "device", id })}>
+          pending={pending} onPermissions={(id) => setSelection({ kind: "invitation", id })}
+          onInvitationAction={(id, action) => setSelection({ kind: "invitation", id, action })}
+          onDevice={(id) => setSelection({ kind: "device", id })}>
           <button type="button" className="new-invitation" onClick={showCreation}>
             <span className="new-mark"><AdminIcon name="plus" /></span>
             New invitation
@@ -141,21 +141,17 @@ export function App() {
       {selection && (
         <AdminDialog title={dialogTitle} fallbackFocus={fallbackFocus} onClose={() => setSelection(null)}>
           {action ? <AccessConfirmation action={action} target={device ? `${deviceName(device)} (${device.key})` : `Invitation ${selection.id}`}
-              pending={pending} error={inlineError} onCancel={() => setSelection({ kind: selection.kind, id: selection.id })}
+              pending={pending} error={inlineError}
+              onCancel={() => setSelection(selection.kind === "device" ? { kind: "device", id: selection.id } : null)}
               onConfirm={() => void confirmAction()} />
             : device ? <>
-              <DeviceDetails device={device} />
+              <div className="device-summary"><DeviceSummary device={device} /></div>
               {device.active && <div className="dialog-actions">
                 <button type="button" className="action-button danger" disabled={pending}
                   onClick={() => setSelection({ ...selection, action: "deactivate-device" })}>Deactivate device</button>
               </div>}
-            </> : invitation ? <>
-              <InvitationDetails invitation={invitation} awaitingRefresh={staleInvitation} />
-              {availableAction && <div className="dialog-actions">
-                <button type="button" className="action-button danger" disabled={pending}
-                  onClick={() => setSelection({ ...selection, action: `${availableAction}-invitation` })}>{availableAction === "delete" ? "Delete invitation" : "Deactivate invitation"}</button>
-              </div>}
-            </> : <p>This record is no longer available.</p>}
+            </> : invitation ? <InvitationPermissions privileges={invitation.privileges} />
+              : <p>This record is no longer available.</p>}
         </AdminDialog>
       )}
     </div>

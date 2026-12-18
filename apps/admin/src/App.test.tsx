@@ -38,24 +38,23 @@ function fixture() {
 test("keeps invitation deactivation distinct from deletion and refresh errors distinct from successful changes", async () => {
   const { fetchAdmin, allowReads } = fixture();
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Invitation details: invitation-1" });
+  const opener = await screen.findByRole("button", { name: "Deactivate invitation: invitation-1" });
   const dialog = () => within(screen.getByRole("dialog"));
   fireEvent.click(opener);
-  fireEvent.click(dialog().getByRole("button", { name: "Deactivate invitation" }));
   expect(dialog().getByText(/Existing devices keep access/)).toBeVisible();
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(fetchAdmin.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-  fireEvent.click(dialog().getByRole("button", { name: "Deactivate invitation" }));
+  fireEvent.click(opener);
   fireEvent.click(dialog().getByRole("button", { name: "Deactivate invitation" }));
   expect(await screen.findByText("Invitation deactivated.")).toBeVisible();
-  fireEvent.click(opener);
-  expect(dialog().queryByRole("button", { name: "Deactivate invitation" })).not.toBeInTheDocument();
-  fireEvent.click(dialog().getByRole("button", { name: "Delete invitation" }));
+  expect(screen.queryByRole("button", { name: "Deactivate invitation: invitation-1" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Delete invitation: invitation-1" }));
   expect(dialog().getByText(/Permanently delete this invitation/)).toBeVisible();
   fireEvent.click(dialog().getByRole("button", { name: "Delete invitation" }));
   expect(await screen.findByText("Invitation deleted.")).toBeVisible();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the overview");
-  expect(screen.queryByRole("button", { name: /Invitation details:/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Permissions: invitation-1" })).not.toBeInTheDocument();
   allowReads();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("No invitations are available.")).toBeVisible();
@@ -79,9 +78,8 @@ test("a rejected invitation deletion leaves the invitation and its devices uncha
 
   render(<App />);
   const card = await screen.findByRole("article", { name: "Invitation full" });
-  fireEvent.click(within(card).getByRole("button", { name: /Invitation details/ }));
+  fireEvent.click(within(card).getByRole("button", { name: "Delete invitation: full" }));
   const remove = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Delete invitation" });
-  fireEvent.click(remove());
   fireEvent.click(remove());
   expect(remove()).toBeDisabled();
   fireEvent.click(remove());
@@ -93,7 +91,27 @@ test("a rejected invitation deletion leaves the invitation and its devices uncha
   expect(screen.queryByText("Invitation deleted.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
   expect(within(card).getByText("Full")).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Guest phone, Active" })).toBeVisible();
+  expect(within(card).getByRole("button", { name: /^Guest phone/ })).toBeVisible();
+});
+
+test("shows only permissions in the permissions dialog, including the empty state", async () => {
+  const start = new Date(Date.now() - 3_600_000).toISOString();
+  const end = new Date(Date.now() + 3_600_000).toISOString();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json({
+    items: url.endsWith("/invitations") ? [
+      { id: "with-volume", start_at: start, end_at: end, status: "active", privileges: ["volume"] },
+      { id: "empty", start_at: start, end_at: end, status: "active", privileges: [] },
+    ] : [],
+  })));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Permissions: with-volume" }));
+  const dialog = () => within(screen.getByRole("dialog", { name: "Permissions" }));
+  expect(dialog().getByRole("listitem")).toHaveTextContent("Volume");
+  expect(dialog().queryByText(/Invitation ID|Start|End|Usage|Status/)).not.toBeInTheDocument();
+  expect(dialog().queryByRole("button", { name: /Deactivate|Delete/ })).not.toBeInTheDocument();
+  fireEvent.click(dialog().getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(screen.getByRole("button", { name: "Permissions: empty" }));
+  expect(dialog().getByText("None")).toBeVisible();
 });
 
 test.each([false, true])("shows a confirmed invitation after a failed refresh (initial read fails: %s)", async (initialFailure) => {
@@ -164,15 +182,14 @@ test("keeps a deleted scheduled invitation out of the partial overview when refr
     expect(await screen.findByLabelText("Invitation token")).toHaveValue(`${id}-token`);
     fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
   }
-  fireEvent.click(screen.getByRole("button", { name: "Invitation details: scheduled" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete invitation: scheduled" }));
   const remove = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Delete invitation" });
-  fireEvent.click(remove());
   fireEvent.click(remove());
 
   expect(await screen.findByText("Invitation deleted.")).toBeVisible();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the overview");
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Invitation details: scheduled" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Permissions: scheduled" })).not.toBeInTheDocument();
   expect(screen.getByRole("article", { name: "Invitation unrelated" })).toBeVisible();
   expect(fetchAdmin.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
 });
@@ -202,25 +219,20 @@ test.each([false, true])("reconciles invitation deactivation only after a succes
     return Response.json({ items: url.endsWith("/devices") && retained ? [device] : [] });
   }));
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Invitation details: target" });
-  fireEvent.click(opener);
+  fireEvent.click(await screen.findByRole("button", { name: "Deactivate invitation: target" }));
   const action = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Deactivate invitation" });
-  fireEvent.click(action());
   fireEvent.click(action());
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the overview");
   const card = screen.getByRole("article", { name: "Invitation target" });
   expect(within(card).getByText("Awaiting refresh")).toBeVisible();
-  fireEvent.click(opener);
-  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Delete invitation" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+  expect(within(card).queryByRole("button", { name: /Deactivate|Delete invitation:/ })).not.toBeInTheDocument();
 
   failRefresh = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   if (retained) {
     expect(await within(card).findByText("Inactive")).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Guest phone, Active" })).toBeVisible();
-    fireEvent.click(opener);
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete invitation" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: /^Guest phone/ })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Delete invitation: target" })).toBeEnabled();
   } else {
     expect(await screen.findByText("No invitations are available.")).toBeVisible();
     expect(card).not.toBeInTheDocument();

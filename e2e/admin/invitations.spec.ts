@@ -37,8 +37,10 @@ test("admin can generate an invitation and review it without token leakage", asy
   await page.getByRole("button", { name: "Close dialog" }).click();
   const card = page.getByRole("article").filter({ hasText: "0 / 2" });
   await expect(card).toHaveCount(1);
-  await card.getByRole("button", { name: /Invitation details/ }).click();
-  await expect(page.getByRole("dialog")).not.toContainText(token);
+  await card.getByRole("button", { name: /Permissions:/ }).click();
+  const permissions = page.getByRole("dialog", { name: "Permissions" });
+  await expect(permissions.getByRole("listitem")).toHaveText("Volume");
+  await expect(permissions).not.toContainText(token);
 });
 
 test("admin can deactivate a device and access is denied afterward", async ({ page, context }) => {
@@ -47,11 +49,15 @@ test("admin can deactivate a device and access is denied afterward", async ({ pa
     headers: { Cookie: `gp_access=${"A".repeat(86)}` },
   });
   expect((await session()).status()).toBe(200);
-  await page.getByRole("button", { name: "E2E Active Device, Active" }).click();
+  const tile = page.getByRole("button", { name: /^E2E Active Device / });
+  await tile.click();
   const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });
   await deactivate.click();
   await deactivate.click();
-  await expect(page.getByRole("button", { name: "E2E Active Device, Deactivated" })).toBeVisible();
+  await expect(page.getByText("Device deactivated.")).toBeVisible();
+  await tile.click();
+  await expect(page.getByRole("dialog", { name: "Device details" })).toBeVisible();
+  await expect(deactivate).toHaveCount(0);
 
   expect((await session()).status()).toBe(401);
 });
@@ -93,24 +99,35 @@ test('devices with the same reported model remain separately manageable', async 
   }
   await page.goto(`${ADMIN_URL}/admin/`);
   const card = page.getByRole("article", { name: `Invitation ${invitation.id}` });
-  const tiles = card.getByRole("button", { name: "Pixel 8, Active" });
+  const tiles = card.getByRole("button", { name: /^Pixel 8 · Android 15 · Chrome \d{2}:\d{2}/ });
   await expect(tiles).toHaveCount(2);
   const details = page.getByRole("dialog", { name: "Device details" });
-  const keys = [];
   for (let i = 0; i < 2; i++) {
+    const tile = tiles.nth(i);
+    const summary = "Pixel 8 · Android 15 · Chrome";
+    const joined = /^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/;
+    await expect(tile.getByText(summary, { exact: true })).toBeVisible();
+    const joinTime = await tile.getByText(joined).innerText();
     await tiles.nth(i).click();
-    keys.push(await details.locator("code").innerText());
-    await expect(details.getByText('Android 15 · Chrome 131.0.6778.81')).toBeVisible();
-    await expect(details.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
+    await expect(details.getByText(summary, { exact: true })).toBeVisible();
+    await expect(details.getByText(joinTime, { exact: true })).toBeVisible();
+    await expect(details.locator(".device-summary svg path")).toHaveAttribute("d", (await tile.locator("svg path").getAttribute("d"))!);
+    await expect(details.locator("code")).toHaveCount(0);
+    await expect(details).not.toContainText("131.0.6778.81");
     await details.getByRole("button", { name: "Close dialog" }).click();
   }
-  expect(new Set(keys).size).toBe(2);
   await tiles.first().click();
   const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });
   await deactivate.click();
   await deactivate.click();
-  await expect(card.getByRole("button", { name: "Pixel 8, Deactivated" })).toHaveCount(1);
-  await expect(tiles).toHaveCount(1);
+  await expect(page.getByText("Device deactivated.")).toBeVisible();
+  await expect(tiles).toHaveCount(2);
+  await tiles.first().click();
+  await expect(details).toBeVisible();
+  await expect(deactivate).toHaveCount(0);
+  await details.getByRole("button", { name: "Close dialog" }).click();
+  await tiles.nth(1).click();
+  await expect(deactivate).toBeEnabled();
   await expect(card.getByText("2 / 2")).toBeVisible();
   const statuses = await Promise.all(sessions.map(async (cookie) =>
     (await request.get('/api/v1/session', { headers: { Cookie: cookie } })).status(),
@@ -126,25 +143,23 @@ test("admin can deactivate and delete a used invitation and directly delete a fu
   const deactivate = dialog.getByRole("button", { name: "Deactivate invitation" });
   const remove = dialog.getByRole("button", { name: "Delete invitation" });
   await expect(exhausted.getByText("Full", { exact: true })).toBeVisible();
-  await active.getByRole("button", { name: /Invitation details/ }).click();
-  await deactivate.click();
+  const deactivateOpener = active.getByRole("button", { name: "Deactivate invitation: e2e-delete" });
+  await deactivateOpener.click();
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(deactivate).toBeVisible();
-  await deactivate.click();
+  await expect(deactivateOpener).toBeFocused();
+  await deactivateOpener.click();
   await deactivate.click();
   await expect(active.getByText("Inactive", { exact: true })).toBeVisible();
   await expect(active.getByRole("button", { name: /E2E Deletion Device/ })).toBeVisible();
   const session = () => request.get("/api/v1/session", { headers: { Cookie: `gp_access=${"B".repeat(85)}Q` } });
   expect((await session()).status()).toBe(200);
-  await active.getByRole("button", { name: /Invitation details/ }).click();
-  await remove.click();
+  await active.getByRole("button", { name: "Delete invitation: e2e-delete" }).click();
   await remove.click();
   await expect(active).toHaveCount(0);
   await expect(page.getByRole("button", { name: /E2E Deletion Device/ })).toHaveCount(0);
   expect((await session()).status()).toBe(401);
   await expect(exhausted.getByRole("button", { name: /E2E Exhausted Device/ })).toBeVisible();
-  await exhausted.getByRole("button", { name: /Invitation details/ }).click();
-  await remove.click();
+  await exhausted.getByRole("button", { name: "Delete invitation: e2e-exhausted" }).click();
   await remove.click();
   await expect(exhausted).toHaveCount(0);
 });

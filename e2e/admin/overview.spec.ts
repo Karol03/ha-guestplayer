@@ -15,17 +15,27 @@ for (const { width, colorScheme } of [{ width: 320, colorScheme: "dark" }, { wid
     await page.emulateMedia({ colorScheme });
     await page.goto(`${ADMIN_URL}/admin/`);
     const invitation = page.getByRole("article", { name: "Invitation e2e-active" });
-    const device = invitation.getByRole("button", { name: /^E2E Active Device,/ });
+    const device = invitation.getByRole("button", { name: /^E2E Active Device / });
     await expect(device).toBeVisible();
+    expect(await device.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await device.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Device details" });
-    await expect(dialog.getByText("e2e-active-device-key")).toBeVisible();
+    await expect(dialog.getByText("E2E Active Device", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeFocused();
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
     await expect(device).toBeFocused();
+    const shield = invitation.getByRole("button", { name: "Permissions: e2e-active" });
+    await shield.focus();
+    await page.keyboard.press("Enter");
+    const permissions = page.getByRole("dialog", { name: "Permissions" });
+    await expect(permissions.getByRole("listitem")).toHaveText("Volume");
+    await expect(permissions.getByRole("button")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(shield).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
@@ -79,7 +89,7 @@ test("Escape dismisses a pending access dialog and reports rejection in the over
     await route.fulfill({ status: 409, json: { error: { message: "Device deactivation rejected" } } });
   });
   await page.goto(`${ADMIN_URL}/admin/`);
-  const opener = page.getByRole("button", { name: "E2E Player Volume Device, Active" });
+  const opener = page.getByRole("button", { name: /^E2E Player Volume Device / });
   try {
     await opener.press("Enter");
     const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });

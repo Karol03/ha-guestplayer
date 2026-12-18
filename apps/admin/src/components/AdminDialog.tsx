@@ -65,7 +65,9 @@ const icons = {
   device: "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 14h.01",
   computer: "M4 5h16v11H4zM2 19h20",
   tablet: "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm6 14h.01",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
+  shield: "M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10z",
+  ban: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM5 5l14 14",
+  trash: "M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7",
   plus: "M12 5v14M5 12h14",
   headphones: "M3 14v-2a9 9 0 0 1 18 0v2M3 14h4v6H5a2 2 0 0 1-2-2zm18 0h-4v6h2a2 2 0 0 0 2-2z",
 };

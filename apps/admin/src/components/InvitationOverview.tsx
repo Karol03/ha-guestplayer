@@ -2,36 +2,35 @@ import type { ReactNode } from "react";
 import type { AdminDevice } from "@guestplayer/shared";
 import type { AdminOverview } from "../services/useAdminOverview";
 import { AdminIcon } from "./AdminDialog";
-import { deviceIcon, deviceName, deviceState, formatValidity, groupInvitations, invitationStatus } from "./invitationOverviewModel";
+import { actionLabels, DeviceSummary, type AdminAction } from "./AdminItemDetails";
+import { formatValidity, groupInvitations, invitationAction, invitationStatus } from "./invitationOverviewModel";
 
 function DeviceTiles({ devices, onDevice }: { devices: AdminDevice[]; onDevice: (id: string) => void }) {
   return (
     <div className="device-grid">
-      {devices.map((device) => {
-        const name = deviceName(device);
-        const state = deviceState(device);
-        return (
-          <button type="button" className="device-tile" key={device.id}
-            aria-label={`${name}, ${state}`} title={name} onClick={() => onDevice(device.id)}>
-            <AdminIcon name={deviceIcon(device)} />
-            <span>{name}</span>
-            <span className="badge" data-state={state}>{state}</span>
-          </button>
-        );
-      })}
+      {devices.map((device) => (
+        <button type="button" className="device-tile" key={device.id} onClick={() => onDevice(device.id)}>
+          <DeviceSummary device={device} />
+        </button>
+      ))}
     </div>
   );
 }
 
-export function InvitationOverview({ data, partial = false, awaitingRefresh, loading, error, onRetry, onInvitation, onDevice, now = Date.now(), children }: {
+type InvitationAccessAction = Exclude<AdminAction, "deactivate-device">;
+
+export function InvitationOverview({ data, partial = false, awaitingRefresh, loading, error, onRetry, onPermissions,
+  onInvitationAction, onDevice, pending, now = Date.now(), children }: {
   data: AdminOverview | null;
   partial?: boolean;
   awaitingRefresh?: ReadonlySet<string>;
   loading: boolean;
   error: string;
   onRetry: () => void;
-  onInvitation: (id: string) => void;
+  onPermissions: (id: string) => void;
+  onInvitationAction: (id: string, action: InvitationAccessAction) => void;
   onDevice: (id: string) => void;
+  pending?: boolean;
   now?: number;
   children?: ReactNode;
 }) {
@@ -48,7 +47,10 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
       {data && !error && !loading && groups.length === 0 && <p className="overview-feedback">No invitations are available.</p>}
       <div className="invitation-grid">
         {groups.map(({ invitation, devices }) => {
-          const status = awaitingRefresh?.has(invitation.id) ? "Awaiting refresh" : invitationStatus(invitation, now);
+          const stale = awaitingRefresh?.has(invitation.id);
+          const status = stale ? "Awaiting refresh" : invitationStatus(invitation, now);
+          const availableAction = !stale && invitationAction(invitation, now);
+          const action = availableAction ? `${availableAction}-invitation` as const : null;
           return (
             <article key={invitation.id} className="invitation-card" aria-label={`Invitation ${invitation.id}`}>
               <div className="invitation-line">
@@ -58,8 +60,13 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
                 <span className="invitation-usage" aria-label={`${invitation.usage_count} of ${invitation.usage_limit} uses`}>
                   {invitation.usage_count} / {invitation.usage_limit}
                 </span>
-                <button type="button" className="icon-button" aria-label={`Invitation details: ${invitation.id}`}
-                  onClick={() => onInvitation(invitation.id)}><AdminIcon name="more" /></button>
+                <button type="button" className="icon-button" aria-label={`Permissions: ${invitation.id}`} title="Permissions"
+                  onClick={() => onPermissions(invitation.id)}><AdminIcon name="shield" /></button>
+                {action && <button type="button" className="icon-button danger" disabled={pending}
+                  aria-label={`${actionLabels[action]}: ${invitation.id}`} title={actionLabels[action]}
+                  onClick={() => onInvitationAction(invitation.id, action)}>
+                  <AdminIcon name={availableAction === "delete" ? "trash" : "ban"} />
+                </button>}
               </div>
               <p className="invitation-status"><span className="badge" data-state={status}>{status}</span></p>
               {devices.length ? <DeviceTiles devices={devices} onDevice={onDevice} />

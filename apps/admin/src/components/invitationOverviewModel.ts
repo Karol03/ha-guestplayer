@@ -50,8 +50,14 @@ export function deviceName(device: AdminDevice) {
   return device.device_summary ? device.device_summary.model || "Unknown" : device.name;
 }
 
-export function deviceState(device: AdminDevice) {
-  return device.active ? "Active" : "Deactivated";
+export function deviceDescription(device: AdminDevice) {
+  const name = deviceName(device);
+  const summary = device.device_summary;
+  if (!summary) return name;
+  const system = summary.system
+    ? [summary.system, summary.system_version].filter(Boolean).join(" ")
+    : "Unknown";
+  return [name, system, summary.browser || "Unknown"].join(" \u00b7 ");
 }
 
 export function deviceIcon(device: AdminDevice) {
