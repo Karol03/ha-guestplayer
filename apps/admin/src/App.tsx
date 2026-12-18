@@ -1,100 +1,163 @@
-import { useEffect, useState } from "react";
-import type { AdminDevice, AdminInvitation } from "@guestplayer/shared";
-import { DeviceList } from "./components/DeviceList";
+import { useCallback, useRef, useState } from "react";
+import type { InvitationCreateRequest } from "@guestplayer/shared";
+import { HealthControl, PlayerAvailability } from "./components/AdminControls";
+import { AdminDialog, AdminIcon } from "./components/AdminDialog";
+import { AccessConfirmation, DeviceDetails, InvitationDetails, actionLabels, type AdminAction } from "./components/AdminItemDetails";
 import { InvitationGenerator } from "./components/InvitationGenerator";
-import { InvitationList } from "./components/InvitationList";
-import {
-  createInvitation,
-  deactivateDevice,
-  deactivateInvitation,
-  deleteInvitation,
-  getDevices,
-  getConfig,
-  getInvitations,
-  saveConfig,
-} from "./services/adminApi";
-import { ADMIN_API_BASE } from "./services/apiClient";
+import { InvitationOverview } from "./components/InvitationOverview";
+import { deviceName, invitationAction } from "./components/invitationOverviewModel";
+import { createInvitation, deactivateDevice, deactivateInvitation, deleteInvitation } from "./services/adminApi";
+import { useAdminOverview } from "./services/useAdminOverview";
+
+type Selection = { kind: "device" | "invitation"; id: string; action?: AdminAction };
+type Notice = { text: string; error?: boolean; selection?: Selection };
 
 export function App() {
-  const [health, setHealth] = useState<Record<string, unknown> | null>(null);
-  const [devices, setDevices] = useState<AdminDevice[]>([]);
-  const [invitations, setInvitations] = useState<AdminInvitation[]>([]);
-  const [playerEnabled, setPlayerEnabled] = useState(true);
-  const [message, setMessage] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  async function load() {
-    setLoadError("");
+  const { data, partial, setData, rememberCreated, removeDeletedInvitation, awaitingRefresh,
+    markAwaitingRefresh, loading, error, refresh } = useAdminOverview();
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [pending, setPending] = useState(false);
+  const [accessNotice, setAccessNotice] = useState<Notice | null>(null);
+  const [creation, setCreation] = useState<"open" | "parked" | null>(null);
+  const [creationNotice, setCreationNotice] = useState<Notice | null>(null);
+  const inFlight = useRef(false);
+  const creating = useRef(false);
+  const creationParked = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const fallbackFocus = useCallback(() => heading.current, []);
+
+  const device = selection?.kind === "device" ? data?.devices.find((item) => item.id === selection.id) : undefined;
+  const invitation = selection?.kind === "invitation" ? data?.invitations.find((item) => item.id === selection.id) : undefined;
+  const staleInvitation = invitation ? awaitingRefresh.has(invitation.id) : false;
+  const availableAction = invitation && !staleInvitation && invitationAction(invitation);
+  const action = selection?.action;
+  const inlineError = accessNotice?.error && accessNotice.selection === selection ? accessNotice.text : "";
+
+  function showCreation() {
+    creationParked.current = false;
+    setCreationNotice(null);
+    setCreation("open");
+  }
+
+  function closeCreation() {
+    creationParked.current = creating.current;
+    setCreation(creating.current ? "parked" : null);
+    if (creating.current) {
+      setCreationNotice({ text: "Invitation creation is pending. Open New invitation to check its progress." });
+    }
+  }
+
+  async function generate(body: InvitationCreateRequest) {
+    if (creating.current) throw new Error("Invitation creation is already in progress.");
+    creating.current = true;
+    setCreationNotice(null);
     try {
-      const [healthResponse, deviceResponse, invitationResponse, config] = await Promise.all([
-        fetch(`${ADMIN_API_BASE}/health`),
-        getDevices(),
-        getInvitations(),
-        getConfig(),
-      ]);
-      setPlayerEnabled(config.configuration.public_player_enabled);
-      setHealth(healthResponse.ok ? await healthResponse.json() : { error: healthResponse.status });
-      setDevices(deviceResponse.items);
-      setInvitations(invitationResponse.items);
+      const result = await createInvitation(body);
+      rememberCreated(result.invitation);
+      if (creationParked.current) {
+        setCreationNotice({ text: "Invitation created. Open New invitation to view sharing details." });
+      }
+      void refresh();
+      return result;
     } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : "Could not load administration data.");
+      if (creationParked.current) {
+        setCreationNotice({ text: "Invitation creation failed. Open New invitation to review the error.", error: true });
+      }
+      throw cause;
     } finally {
-      setLoading(false);
+      creating.current = false;
     }
   }
-  useEffect(() => { void load(); }, []);
-  async function handleDeviceDeactivate(device: AdminDevice) {
-    if (!window.confirm(`Deactivate device "${device.name}"?`)) return;
-    setBusyId(device.id);
+
+  async function confirmAction() {
+    if (!selection || !action || inFlight.current) return;
+    const { id } = selection;
+    inFlight.current = true;
+    setPending(true);
+    setAccessNotice(null);
     try {
-      await deactivateDevice(device.id);
-      await load();
+      switch (action) {
+        case "deactivate-device": await deactivateDevice(id); break;
+        case "deactivate-invitation": await deactivateInvitation(id); break;
+        case "delete-invitation": await deleteInvitation(id); break;
+      }
+      if (action === "deactivate-invitation") {
+        markAwaitingRefresh(id);
+      } else if (action === "delete-invitation") {
+        removeDeletedInvitation(id);
+      } else {
+        setData((current) => current && {
+          ...current, devices: current.devices.map((item) => item.id === id ? { ...item, active: false } : item),
+        });
+      }
+      setAccessNotice({ text: action === "deactivate-device" ? "Device deactivated."
+        : action === "deactivate-invitation" ? "Invitation deactivated." : "Invitation deleted." });
+      setSelection((current) => current === selection ? null : current);
+      void refresh();
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "Device deactivation failed.");
+      setAccessNotice({
+        text: cause instanceof Error ? cause.message : "Could not save the access change.",
+        error: true, selection,
+      });
     } finally {
-      setBusyId(null);
+      inFlight.current = false;
+      setPending(false);
     }
   }
-  async function handleInvitationAction(invitation: AdminInvitation, action: "deactivate" | "delete") {
-    const deleting = action === "delete";
-    if (!window.confirm(deleting
-      ? "Permanently delete this invitation and all devices that joined through it?"
-      : "Stop new devices from joining through this invitation? Existing devices keep access until expiry or revocation. An invitation with no devices is removed.",
-    )) return;
-    setBusyId(invitation.id);
-    try {
-      await (deleting ? deleteInvitation : deactivateInvitation)(invitation.id);
-      await load();
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : deleting ? "Invitation deletion failed." : "Invitation deactivation failed.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-  async function togglePlayer(enabled: boolean) {
-    try {
-      await saveConfig({ public_player_enabled: enabled });
-      setPlayerEnabled(enabled);
-      setMessage(enabled ? "Guest player enabled" : "Guest player disabled");
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "Saving the configuration failed.");
-    }
-  }
+
+  const dialogTitle = action ? `${actionLabels[action]}?`
+    : selection?.kind === "device" ? "Device details" : "Invitation details";
+
   return (
-    <main className="admin">
-      <h1>GuestPlayer Admin</h1>
-      {loading && <p role="status">Loading administration...</p>}
-      {loadError && <p className="error" role="alert">{loadError}</p>}
-      <section><h2>Devices</h2><DeviceList devices={devices} onDeactivate={(device) => void handleDeviceDeactivate(device)} busyId={busyId} /></section>
-      <section><h2>Invitations</h2><InvitationList invitations={invitations} onDeactivate={(invitation) => void handleInvitationAction(invitation, "deactivate")} onDelete={(invitation) => void handleInvitationAction(invitation, "delete")} busyId={busyId} /></section>
-      <section><h2>Generate invitation</h2><InvitationGenerator onGenerate={async (body) => {
-        const result = await createInvitation(body);
-        await load();
-        return result;
-      }} /></section>
-      <section><h2>Health</h2><pre aria-live="polite">{JSON.stringify(health, null, 2)}</pre></section>
-      <section><h2>Guest player</h2><label><input type="checkbox" checked={playerEnabled} onChange={e => void togglePlayer(e.target.checked)} /> Guests can use the player</label><p role="status">{message}</p></section>
-    </main>
+    <div className="admin">
+      <header className="admin-header">
+        <span className="brand-mark"><AdminIcon name="audio" /></span>
+        <div>
+          <h1 ref={heading} tabIndex={-1}>GuestPlayer <span className="sr-only">Admin</span></h1>
+          <p>Administration</p>
+        </div>
+        <HealthControl fallbackFocus={fallbackFocus} />
+      </header>
+      <main className="admin-main">
+        {pending && !action && <p className="overview-feedback" role="status">Saving access change...</p>}
+        {[accessNotice && !inlineError ? accessNotice : null, creationNotice].map((notice, index) => notice && (
+          <p key={index} className={notice.error ? "overview-feedback error" : "overview-feedback"}
+            role={notice.error ? "alert" : "status"}>{notice.text}</p>
+        ))}
+        <InvitationOverview data={data} partial={partial} awaitingRefresh={awaitingRefresh}
+          loading={loading} error={error} onRetry={() => void refresh()}
+          onInvitation={(id) => setSelection({ kind: "invitation", id })} onDevice={(id) => setSelection({ kind: "device", id })}>
+          <button type="button" className="new-invitation" onClick={showCreation}>
+            <span className="new-mark"><AdminIcon name="plus" /></span>
+            New invitation
+          </button>
+        </InvitationOverview>
+      </main>
+      <PlayerAvailability />
+      {creation && <AdminDialog title="New invitation" open={creation === "open"}
+        fallbackFocus={fallbackFocus} onClose={closeCreation}>
+        <InvitationGenerator onGenerate={generate} />
+      </AdminDialog>}
+      {selection && (
+        <AdminDialog title={dialogTitle} fallbackFocus={fallbackFocus} onClose={() => setSelection(null)}>
+          {action ? <AccessConfirmation action={action} target={device ? `${deviceName(device)} (${device.key})` : `Invitation ${selection.id}`}
+              pending={pending} error={inlineError} onCancel={() => setSelection({ kind: selection.kind, id: selection.id })}
+              onConfirm={() => void confirmAction()} />
+            : device ? <>
+              <DeviceDetails device={device} />
+              {device.active && <div className="dialog-actions">
+                <button type="button" className="action-button danger" disabled={pending}
+                  onClick={() => setSelection({ ...selection, action: "deactivate-device" })}>Deactivate device</button>
+              </div>}
+            </> : invitation ? <>
+              <InvitationDetails invitation={invitation} awaitingRefresh={staleInvitation} />
+              {availableAction && <div className="dialog-actions">
+                <button type="button" className="action-button danger" disabled={pending}
+                  onClick={() => setSelection({ ...selection, action: `${availableAction}-invitation` })}>{availableAction === "delete" ? "Delete invitation" : "Deactivate invitation"}</button>
+              </div>}
+            </> : <p>This record is no longer available.</p>}
+        </AdminDialog>
+      )}
+    </div>
   );
 }

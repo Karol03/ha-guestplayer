@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import type {
   InvitationCreateRequest,
@@ -6,18 +6,9 @@ import type {
   InvitationCreateResponse,
 } from "@guestplayer/shared";
 import { buildInvitationUrl } from "../services/invitationUrl";
+import { privilegeLabels } from "./invitationOverviewModel";
 
-const privileges: Array<{ value: InvitationPrivilege; label: string }> = [
-  { value: "playback_control", label: "Playback control" },
-  { value: "track_navigation", label: "Track navigation" },
-  { value: "seek", label: "Seek" },
-  { value: "volume", label: "Volume" },
-  { value: "search", label: "Search" },
-  { value: "queue_add", label: "Add to queue" },
-  { value: "queue_visibility", label: "Queue visibility" },
-  { value: "queue_edit", label: "Reorder queue" },
-  { value: "queue_clear", label: "Remove items and clear queue" },
-];
+const privileges = Object.keys(privilegeLabels) as InvitationPrivilege[];
 
 function localInputValue(date: Date): string {
   const offset = date.getTimezoneOffset() * 60000;
@@ -36,18 +27,23 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
   const [selected, setSelected] = useState<InvitationPrivilege[]>([]);
   const [result, setResult] = useState<InvitationCreateResponse | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrFailed, setQrFailed] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
   const invitationUrl = result?.token && result.public_url ? buildInvitationUrl(result.token, result.public_url) : "";
 
+  useLayoutEffect(() => {
+    if (result) resultHeading.current?.focus();
+  }, [result]);
+
   useEffect(() => {
-    if (!invitationUrl) {
-      setQrDataUrl("");
-      return;
-    }
+    if (!invitationUrl) return;
+    let active = true;
     void QRCode.toDataURL(invitationUrl, { margin: 2, width: 240 })
-      .then(setQrDataUrl)
-      .catch(() => setError("The invitation was created, but the QR code could not be rendered."));
+      .then((image) => { if (active) setQrDataUrl(image); })
+      .catch(() => { if (active) setQrFailed(true); });
+    return () => { active = false; };
   }, [invitationUrl]);
 
   function togglePrivilege(privilege: InvitationPrivilege) {
@@ -58,12 +54,15 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selected.length === 0) return;
+    if (busy || result) return;
     setError("");
-    setResult(null);
     const current = new Date();
     const start = new Date(Math.max(new Date(startAt).getTime(), current.getTime()));
     const end = new Date(endAt);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) {
+      setError("Enter a valid start and end date.");
+      return;
+    }
     if (end <= start) {
       setError("End date must be after the start date.");
       return;
@@ -77,6 +76,10 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
     const limit = Number(usageLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 16) {
       setError("Usage limit must be between 1 and 16.");
+      return;
+    }
+    if (selected.length === 0) {
+      setError("Select at least one privilege.");
       return;
     }
     setBusy(true);
@@ -94,39 +97,45 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
     }
   }
 
-  return (
-    <form className="generator" onSubmit={(event) => void submit(event)}>
-      <div className="form-grid">
-        <label>Start date<input type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} required /></label>
-        <label>End date<input type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} required /></label>
-        <label>Usage limit<input type="number" min="1" max="16" value={usageLimit} onChange={(event) => setUsageLimit(event.target.value)} required /></label>
+  if (result) {
+    return (
+      <div className="token-result">
+        <h3 ref={resultHeading} tabIndex={-1}>Invitation created</h3>
+        {qrDataUrl && <img src={qrDataUrl} alt="Invitation link QR code" />}
+        {qrFailed && <p className="error" role="alert">The invitation was created, but the QR code could not be rendered.</p>}
+        <label>Invitation link<input readOnly value={invitationUrl} onFocus={(event) => event.currentTarget.select()} /></label>
+        <label>Invitation token<input className="token-value" readOnly value={result.token} onFocus={(event) => event.currentTarget.select()} /></label>
       </div>
-      <fieldset>
+    );
+  }
+
+  return (
+    <form className="generator" noValidate onSubmit={(event) => void submit(event)}>
+      <div className="form-grid">
+        <label>Start date<input type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} required disabled={busy} /></label>
+        <label>End date<input type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} required disabled={busy} /></label>
+        <label>Usage limit<input type="number" min="1" max="16" value={usageLimit} onChange={(event) => setUsageLimit(event.target.value)} required disabled={busy} /></label>
+      </div>
+      <fieldset disabled={busy}>
         <legend>Privileges</legend>
         <p>Select at least one privilege.</p>
         <div className="checkbox-grid">
           {privileges.map((privilege) => (
-            <label key={privilege.value}>
+            <label key={privilege}>
               <input
                 type="checkbox"
-                checked={selected.includes(privilege.value)}
-                onChange={() => togglePrivilege(privilege.value)}
+                checked={selected.includes(privilege)}
+                onChange={() => togglePrivilege(privilege)}
               />
-              {privilege.label}
+              {privilegeLabels[privilege]}
             </label>
           ))}
         </div>
       </fieldset>
-      <button type="submit" disabled={busy || selected.length === 0}>{busy ? "Generating…" : "Generate invitation"}</button>
       {error && <p className="error" role="alert">{error}</p>}
-      {result && (
-        <div className="token-result" aria-live="polite">
-          <h3>Invitation link</h3>
-          {qrDataUrl && <img src={qrDataUrl} alt="Invitation link QR code" />}
-          <code className="token-text">{invitationUrl}</code>
-          <label>Invitation token<input className="token-value" readOnly value={result.token} onFocus={(event) => event.currentTarget.select()} /></label>
-        </div>
-      )}
+      <div className="dialog-actions">
+        <button className="action-button primary" type="submit" disabled={busy || selected.length === 0}>{busy ? "Generating..." : "Generate invitation"}</button>
+      </div>
     </form>
   );
 }

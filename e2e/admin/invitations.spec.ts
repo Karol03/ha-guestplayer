@@ -17,35 +17,43 @@ test.use({
 test("admin can generate an invitation and review it without token leakage", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
   await expect(page.getByRole("heading", { name: "GuestPlayer Admin" })).toBeVisible();
+  await page.getByRole("button", { name: "New invitation" }).click();
 
   await page.getByLabel("Start date").fill(localInput(new Date(Date.now() - 60 * 60 * 1000)));
   await page.getByLabel("End date").fill(localInput(new Date(Date.now() + 2 * 60 * 60 * 1000)));
   await page.getByLabel("Usage limit").fill("2");
   const generate = page.getByRole("button", { name: "Generate invitation" });
   await expect(generate).toBeDisabled();
-  await page.getByLabel("Volume").check();
+  await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
   await generate.click();
 
-  const token = await page.locator(".token-text").textContent();
+  const token = await page.getByLabel("Invitation token").inputValue();
+  const link = await page.getByRole("textbox", { name: "Invitation link" }).inputValue();
   expect(token).toBeTruthy();
+  expect(new URL(link).hash).toBe(`#token=${encodeURIComponent(token)}`);
   const qr = page.getByAltText("Invitation link QR code");
   await expect(qr).toBeVisible();
   await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  await expect(page.locator("table").last()).not.toContainText(token ?? "");
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  const card = page.getByRole("article").filter({ hasText: "0 / 2" });
+  await expect(card).toHaveCount(1);
+  await card.getByRole("button", { name: /Invitation details/ }).click();
+  await expect(page.getByRole("dialog")).not.toContainText(token);
 });
 
 test("admin can deactivate a device and access is denied afterward", async ({ page, context }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
-  const deviceRow = page.getByRole("row", { name: /E2E Active Device/ });
-  await expect(deviceRow).toContainText("Active");
-  page.once("dialog", (dialog) => void dialog.accept());
-  await deviceRow.getByRole("button", { name: "Deactivate" }).click();
-  await expect(deviceRow).toContainText("Inactive");
-
-  const response = await context.request.get("/api/v1/session", {
-    headers: { Cookie: "gp_access=e2e-active-device-token" },
+  const session = () => context.request.get("/api/v1/session", {
+    headers: { Cookie: `gp_access=${"A".repeat(86)}` },
   });
-  expect(response.status()).toBe(401);
+  expect((await session()).status()).toBe(200);
+  await page.getByRole("button", { name: "E2E Active Device, Active" }).click();
+  const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });
+  await deactivate.click();
+  await deactivate.click();
+  await expect(page.getByRole("button", { name: "E2E Active Device, Deactivated" })).toBeVisible();
+
+  expect((await session()).status()).toBe(401);
 });
 
 test('devices with the same reported model remain separately manageable', async ({ page, request }) => {
@@ -65,7 +73,7 @@ test('devices with the same reported model remain separately manageable', async 
     },
   });
   expect(created.ok()).toBeTruthy();
-  const { token } = await created.json();
+  const { token, invitation } = await created.json();
   const sessions = [];
   for (let i = 0; i < 2; i++) {
     const redeemed = await request.post('/invitation', {
@@ -84,58 +92,71 @@ test('devices with the same reported model remain separately manageable', async 
     sessions.push(redeemed.headers()['set-cookie'].split(';')[0]);
   }
   await page.goto(`${ADMIN_URL}/admin/`);
-  const rows = page.getByRole('row').filter({ hasText: 'Pixel 8' });
-  await expect(rows).toHaveCount(2);
-  const keys = await rows.locator('code').allTextContents();
+  const card = page.getByRole("article", { name: `Invitation ${invitation.id}` });
+  const tiles = card.getByRole("button", { name: "Pixel 8, Active" });
+  await expect(tiles).toHaveCount(2);
+  const details = page.getByRole("dialog", { name: "Device details" });
+  const keys = [];
+  for (let i = 0; i < 2; i++) {
+    await tiles.nth(i).click();
+    keys.push(await details.locator("code").innerText());
+    await expect(details.getByText('Android 15 · Chrome 131.0.6778.81')).toBeVisible();
+    await expect(details.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
+    await details.getByRole("button", { name: "Close dialog" }).click();
+  }
   expect(new Set(keys).size).toBe(2);
-  const row = rows.filter({ hasText: keys[0] });
-  await expect(row.getByText('Android 15 · Chrome 131.0.6778.81')).toBeVisible();
-  await expect(row.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
-  page.once('dialog', (dialog) => void dialog.accept());
-  await row.getByRole('button', { name: 'Deactivate' }).click();
-  await expect(row.getByRole('cell', { name: 'Inactive' })).toBeVisible();
-  await expect(rows.filter({ hasText: keys[1] }).getByRole('cell', { name: 'Active' })).toBeVisible();
+  await tiles.first().click();
+  const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });
+  await deactivate.click();
+  await deactivate.click();
+  await expect(card.getByRole("button", { name: "Pixel 8, Deactivated" })).toHaveCount(1);
+  await expect(tiles).toHaveCount(1);
+  await expect(card.getByText("2 / 2")).toBeVisible();
   const statuses = await Promise.all(sessions.map(async (cookie) =>
     (await request.get('/api/v1/session', { headers: { Cookie: cookie } })).status(),
   ));
   expect(statuses.sort()).toEqual([200, 401]);
 });
 
-test("admin can deactivate and delete a used invitation and directly delete a full invitation", async ({ page }) => {
+test("admin can deactivate and delete a used invitation and directly delete a full invitation", async ({ page, request }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
-  const invitationSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Invitations" }) });
-  const exhaustedRow = invitationSection.getByRole("row").filter({ hasText: "1 / 1" });
-  await expect(exhaustedRow.getByRole("cell", { name: "Full", exact: true })).toBeVisible();
-
-  const activeRow = invitationSection.getByRole("row").filter({
-    has: page.getByRole("cell", { name: "seek", exact: true }),
-  });
-  const deviceRow = page.getByRole("row", { name: /E2E Deletion Device/ });
-  await expect(activeRow.locator(".status-active")).toBeVisible();
-  await expect(deviceRow).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await activeRow.getByRole("button", { name: "Deactivate" }).click();
-  await expect(activeRow.getByRole("cell", { name: "Inactive", exact: true })).toBeVisible();
-  await expect(deviceRow).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await activeRow.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(activeRow).toHaveCount(0);
-  await expect(deviceRow).toHaveCount(0);
-  const exhaustedDevice = page.getByRole("row", { name: /E2E Exhausted Device/ });
-  await expect(exhaustedDevice).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await exhaustedRow.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(exhaustedRow).toHaveCount(0);
-  await expect(exhaustedDevice).toHaveCount(0);
+  const active = page.getByRole("article", { name: "Invitation e2e-delete" });
+  const exhausted = page.getByRole("article", { name: "Invitation e2e-exhausted" });
+  const dialog = page.getByRole("dialog");
+  const deactivate = dialog.getByRole("button", { name: "Deactivate invitation" });
+  const remove = dialog.getByRole("button", { name: "Delete invitation" });
+  await expect(exhausted.getByText("Full", { exact: true })).toBeVisible();
+  await active.getByRole("button", { name: /Invitation details/ }).click();
+  await deactivate.click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(deactivate).toBeVisible();
+  await deactivate.click();
+  await deactivate.click();
+  await expect(active.getByText("Inactive", { exact: true })).toBeVisible();
+  await expect(active.getByRole("button", { name: /E2E Deletion Device/ })).toBeVisible();
+  const session = () => request.get("/api/v1/session", { headers: { Cookie: `gp_access=${"B".repeat(85)}Q` } });
+  expect((await session()).status()).toBe(200);
+  await active.getByRole("button", { name: /Invitation details/ }).click();
+  await remove.click();
+  await remove.click();
+  await expect(active).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /E2E Deletion Device/ })).toHaveCount(0);
+  expect((await session()).status()).toBe(401);
+  await expect(exhausted.getByRole("button", { name: /E2E Exhausted Device/ })).toBeVisible();
+  await exhausted.getByRole("button", { name: /Invitation details/ }).click();
+  await remove.click();
+  await remove.click();
+  await expect(exhausted).toHaveCount(0);
 });
 
 test("admin rejects invalid invitation date and usage boundaries", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);
+  await page.getByRole("button", { name: "New invitation" }).click();
   const start = page.getByLabel("Start date");
   const end = page.getByLabel("End date");
   const limit = page.getByLabel("Usage limit");
   const generate = page.getByRole("button", { name: "Generate invitation" });
-  await page.getByLabel("Volume").check();
+  await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
 
   await start.fill(localInput(new Date(Date.now() - 60 * 60 * 1000)));
   await end.fill(localInput(new Date(Date.now() - 30 * 60 * 1000)));
@@ -148,17 +169,25 @@ test("admin rejects invalid invitation date and usage boundaries", async ({ page
   await expect(page.getByRole("alert")).toContainText("one year ahead");
 
   await end.fill(localInput(new Date(Date.now() + 2 * 60 * 60 * 1000)));
-  await limit.evaluate((element) => element.removeAttribute("max"));
   await limit.fill("17");
   await generate.click();
   await expect(page.getByRole("alert")).toContainText("between 1 and 16");
 });
 
-test("admin page is protected when ingress headers are absent", async ({ browser }) => {
+test("admin page is protected without authorized ingress and is absent on the guest server", async ({ browser, request }) => {
   const context = await browser.newContext();
   const response = await context.request.get(`${ADMIN_URL}/admin/`, {
     headers: { "X-HA-Verified-Source": "internet" },
   });
   expect(response.status()).toBe(404);
+  const nonAdmin = await context.request.get(`${ADMIN_URL}/admin/`, {
+    headers: {
+      "X-HA-Verified-User": "guest",
+      "X-HA-Verified-Source": "supervisor",
+      "X-HA-Verified-Groups": "system-users",
+    },
+  });
+  expect(nonAdmin.status()).toBe(404);
+  expect((await request.get("/admin/")).status()).toBe(404);
   await context.close();
 });

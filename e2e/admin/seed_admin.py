@@ -56,11 +56,11 @@ with main.connect() as db:
         "token_hash, token_issued_at) VALUES(?,?,?,?,?,?,?,?,?)",
         [
             (str(uuid4()), "E2E Active Device", "e2e-active-device-key", "e2e-active", 1, now_iso, None,
-             hash_token("e2e-active-device-token"), now_iso),
+             hash_token("A" * 86), now_iso),
             (str(uuid4()), "E2E Player Volume Device", "e2e-player-volume-device-key", "e2e-active", 1,
              now_iso, None, hash_token("e2e-player-volume-device-token"), now_iso),
             (str(uuid4()), "E2E Deletion Device", "e2e-delete-device-key", "e2e-delete", 1, now_iso, None,
-             hash_token("e2e-delete-device-token"), now_iso),
+             hash_token("B" * 85 + "Q"), now_iso),
             (str(uuid4()), "E2E Exhausted Device", "e2e-exhausted-device-key", "e2e-exhausted", 1, now_iso, None,
              hash_token("e2e-exhausted-device-token"), now_iso),
             *[(str(uuid4()), f"{invitation_id} device", f"{invitation_id}-device-key", invitation_id, 1, now_iso, None,

@@ -16,15 +16,24 @@ verify that the version is supported, it disables admin ingress without stopping
 player. Restart GuestPlayer once Supervisor is up to date and reachable. The panel and its API
 also require a verified Home Assistant user ID and administrator group on every request.
 
-## Recognizing invited devices
+## Managing invitations and devices
 
-The admin panel's **Devices** list shows a new device's reported model on the first Name line and
-its operating system and browser, with available versions, on the second. If the browser does not
-provide a model, the first line says **Unknown**. Guests can still join normally.
+The admin overview groups each device under the invitation it used. Select **New invitation** to
+set the validity window, usage limit, and permissions. After generation, copy the link or token
+from the result, or share the QR code. Existing invitation cards do not reveal their link or token.
 
-**Joined** shows when the device first used the invitation, in your browser's local time
-(`HH:MM dd-mm-yyyy`). Reopening the link from the same registered session does not change it.
-Older devices keep their existing labels. Use **Key** to distinguish devices with identical names.
+Select a device tile to see its reported model, operating system, browser, and available versions.
+If a model was not reported, the model says **Unknown**; older devices keep their existing labels.
+**Joined** shows the first use of the invitation in your browser's local time (`HH:MM dd-mm-yyyy`).
+Reopening the same registered session does not change this time. Use **Key** to distinguish devices
+with identical names. Deactivating one device does not free an invitation use.
+
+Open an invitation's details with its ellipsis button. **Deactivate invitation** stops new joins;
+devices that already joined retain access until expiry or revocation. An unused invitation is
+removed on deactivation. Where **Delete invitation** is available, it permanently removes the
+invitation and revokes devices that joined through it. The health control in the header shows
+service and Music Assistant status; the **Guest player** switch in the footer controls guest access
+for the entire add-on.
 
 ## Configuration
 
