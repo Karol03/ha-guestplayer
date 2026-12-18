@@ -14,7 +14,6 @@ const privileges = Object.keys(privilegeLabels) as InvitationPrivilege[];
 
 function toDraft(preset: FastInvitationPreset) {
   return {
-    enabled: preset.enabled,
     lifetime: preset.settings?.lifetime_minutes.toString() ?? "",
     uses: preset.settings?.usage_limit.toString() ?? "",
     privileges: preset.settings?.privileges ?? [],
@@ -23,6 +22,7 @@ function toDraft(preset: FastInvitationPreset) {
 
 export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
   const [open, setOpen] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [saved, setSaved] = useState<FastInvitationPreset | null>(null);
   const [draft, setDraft] = useState(() => toDraft({ enabled: false, settings: null }));
   const [saving, setSaving] = useState(false);
@@ -45,11 +45,13 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
     return () => { active = false; };
   }, [loadAttempt]);
 
-  function showSettings() {
+  function showSettings(fromSwitch = false) {
+    if (inFlight.current) return;
     if (saved) setDraft(toDraft(saved));
     else if (error) setLoadAttempt((attempt) => attempt + 1);
     setError("");
     setMessage("");
+    setNeedsSetup(fromSwitch);
     setOpen(true);
   }
 
@@ -67,35 +69,42 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
     if (!saved || inFlight.current) return;
     setError("");
     setMessage("");
-    let next: FastInvitationPreset;
-    if (draft.enabled) {
-      const lifetime = Number(draft.lifetime);
-      const uses = Number(draft.uses);
-      if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > maxLifetime) {
-        setError("Lifetime must be a whole number between 1 and 525,600 minutes.");
-        return;
-      }
-      if (!Number.isInteger(uses) || uses < 1 || uses > maxUses) {
-        setError("Usage limit must be a whole number between 1 and 16.");
-        return;
-      }
-      if (draft.privileges.length === 0) {
-        setError("Select at least one privilege.");
-        return;
-      }
-      const settings: PresetSettings = { lifetime_minutes: lifetime, usage_limit: uses, privileges: draft.privileges };
-      next = { enabled: true, settings };
-    } else {
-      next = { enabled: false, settings: saved.settings };
+    const lifetime = Number(draft.lifetime);
+    const uses = Number(draft.uses);
+    if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > maxLifetime) {
+      setError("Lifetime must be a whole number between 1 and 525,600 minutes.");
+      return;
     }
+    if (!Number.isInteger(uses) || uses < 1 || uses > maxUses) {
+      setError("Usage limit must be a whole number between 1 and 16.");
+      return;
+    }
+    if (draft.privileges.length === 0) {
+      setError("Select at least one privilege.");
+      return;
+    }
+    const settings: PresetSettings = { lifetime_minutes: lifetime, usage_limit: uses, privileges: draft.privileges };
+    await persist({ enabled: saved.enabled, settings }, "Fast invitation settings saved.");
+  }
 
+  async function toggleEnabled() {
+    if (!saved || inFlight.current || open) return;
+    if (!saved.settings) {
+      showSettings(true);
+      return;
+    }
+    await persist({ enabled: !saved.enabled, settings: saved.settings });
+  }
+
+  async function persist(next: FastInvitationPreset, successMessage = "") {
     inFlight.current = true;
+    setError("");
     setSaving(true);
     try {
       await saveConfig({ fast_invitation: next });
       setSaved(next);
       setDraft(toDraft(next));
-      setMessage("Fast invitation settings saved.");
+      setMessage(successMessage);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save fast invitation settings.");
     } finally {
@@ -106,41 +115,37 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
 
   return <>
     <div className="footer-card">
-      <span className="footer-mark"><AdminIcon name="plus" /></span>
       <div className="footer-copy">
-        <strong>Dashboard invitation</strong>
-        <p>{saved ? saved.enabled ? "Dashboard generation enabled" : "Dashboard generation disabled"
-          : error ? "Dashboard invitation setting unavailable" : "Loading dashboard invitation setting..."}</p>
+        <button className="footer-properties" type="button" aria-label="Dashboard invitation properties"
+          aria-haspopup="dialog" disabled={saving} onClick={() => showSettings()}>
+          <span className="footer-mark"><AdminIcon name="plus" /></span>
+          <span>
+            <strong>Dashboard invitation</strong>
+            <span className="footer-state">{saved ? saved.enabled ? "Dashboard generation enabled" : "Dashboard generation disabled"
+              : error ? "Dashboard invitation setting unavailable" : "Loading dashboard invitation setting..."}</span>
+          </span>
+        </button>
+        {!open && saved && error && <p className="error" role="alert">{error}</p>}
       </div>
       <button className="player-switch" type="button" role="switch" aria-label="Dashboard invitation"
-        aria-haspopup="dialog" aria-checked={saved?.enabled ?? false} onClick={showSettings} />
+        aria-checked={saved?.enabled ?? false} disabled={!saved || saving} onClick={() => void toggleEnabled()} />
     </div>
     {open && <AdminDialog title="Dashboard invitation" fallbackFocus={fallbackFocus}
       onClose={() => { if (!inFlight.current) setOpen(false); }}>
-      <p>These settings apply to future invitations created from a Home Assistant dashboard.</p>
-      <p className="overview-feedback">
-        Open the <a href="./qr/" target="_blank" rel="noopener">invitation page <code>/admin/qr/</code></a> through GuestPlayer Ingress.
-        For a popup that generates on open, add <code>?generate=1</code>.
-      </p>
+      {needsSetup && !saved?.settings && <p>Save these properties before turning on dashboard invitations.</p>}
       {!saved ? error ? <p className="error" role="alert">{error}</p> : <p role="status">Loading fast invitation settings...</p>
         : <form className="generator" noValidate onSubmit={(event) => void submit(event)}>
-          <p role="status">Fast invitations are {saved.enabled ? "enabled" : "disabled"}.</p>
-          <label>
-            <input type="checkbox" role="switch" checked={draft.enabled} disabled={saving}
-              onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />
-            Enable fast invitations
-          </label>
           <div className="form-grid">
             <label>Lifetime (minutes)
-              <input type="number" min="1" max={maxLifetime} value={draft.lifetime} disabled={!draft.enabled || saving}
+              <input type="number" min="1" max={maxLifetime} value={draft.lifetime} disabled={saving}
                 onChange={(event) => setDraft({ ...draft, lifetime: event.target.value })} />
             </label>
             <label>Usage limit
-              <input type="number" min="1" max={maxUses} value={draft.uses} disabled={!draft.enabled || saving}
+              <input type="number" min="1" max={maxUses} value={draft.uses} disabled={saving}
                 onChange={(event) => setDraft({ ...draft, uses: event.target.value })} />
             </label>
           </div>
-          <fieldset disabled={!draft.enabled || saving}>
+          <fieldset disabled={saving}>
             <legend>Privileges</legend>
             <div className="checkbox-grid">
               {privileges.map((privilege) => (

@@ -43,20 +43,22 @@ for the entire add-on.
 
 ### Fast invitations from a Home Assistant dashboard
 
-In GuestPlayer, select **Dashboard invitation** beside **Guest player** to open its settings.
-Enable dashboard invitations and save the lifetime, usage limit, and privileges. The switch
-reflects the saved setting. Changing or disabling it only affects future invitations.
+In GuestPlayer, select the **Dashboard invitation** icon or name beside **Guest player** to
+open its properties and save the lifetime, usage limit, and privileges. Use the separate switch
+to turn dashboard invitations on or off. If you try to turn it on before saving properties,
+the dialog opens and the switch stays off. Changes only affect future invitations.
 
-GuestPlayer ships the invitation page at `/admin/qr/` through Home Assistant Ingress. Open it
-from the settings popup or embed it in your own Ingress-capable card or popup. No GuestPlayer
-dashboard resource needs to be downloaded or installed. The plain URL waits for **Generate guest invitation**.
-Use `/admin/qr/?generate=1` in an on-demand popup to create one invitation when it opens,
-then display the QR code, copyable link, and expiry. Reloading the result page does not
-generate another invitation. Do not use `?generate=1` in an iframe that loads with the dashboard.
+GuestPlayer ships a dedicated Home Assistant Ingress page at `/admin/qr/popup/`. It creates
+one invitation when the popup opens and shows only the QR code and copyable URL on success.
+Reloading the frame does not create another invitation; close and reopen the popup to generate
+a fresh one. Do not use this page in an iframe that loads with the dashboard. For an embedded
+page that waits for **Generate guest invitation**, use `/admin/qr/` instead.
 
-For example, if you already use `browser_mod` and `addon-iframe-card`, add this YAML as a
-manual dashboard card. Replace `2b3a5874_guestplayer` with your full GuestPlayer add-on slug
-from `/hassio/addon/<slug>/info`.
+For a dashboard popup, use [Browser Mod](https://github.com/thomasloven/hass-browser_mod)
+and [Ingress webpage card](https://github.com/lovelylain/ha-addon-iframe-card). Add this YAML
+as a manual dashboard card. Replace `2b3a5874_guestplayer` with your full GuestPlayer add-on
+slug from `/hassio/addon/<slug>/info`. Use `qr/popup/` after the slug: the iframe card appends
+it to the GuestPlayer Ingress entry, which already includes `/admin/`.
 
 ```yaml
 type: button
@@ -70,11 +72,12 @@ tap_action:
       title: Kod QR
       content:
         type: custom:addon-iframe-card
-        url: "2b3a5874_guestplayer/admin/qr/?generate=1"
+        url: "2b3a5874_guestplayer/qr/popup/"
         aspect_ratio: 100%
 ```
 
-The page requires an authorized Home Assistant administrator and Supervisor Ingress. Do not
+The page requires an authorized Home Assistant administrator and Supervisor Ingress. Anyone
+who can see the QR code or URL can attempt to use the invitation while its rules allow. Do not
 put an access token or guest URL in the card YAML. If the popup cannot open the page, confirm
 GuestPlayer opens from the sidebar and check the slug and permissions. If a generation response
 is lost, check the invitation list before trying again. If only the QR fails, use the displayed link.

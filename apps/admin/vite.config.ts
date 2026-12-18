@@ -10,6 +10,7 @@ export default defineConfig({
       input: {
         admin: fileURLToPath(new URL("./index.html", import.meta.url)),
         qr: fileURLToPath(new URL("./qr/index.html", import.meta.url)),
+        qrPopup: fileURLToPath(new URL("./qr/popup/index.html", import.meta.url)),
       },
     },
   },

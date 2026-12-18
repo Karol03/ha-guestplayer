@@ -9,7 +9,7 @@ beforeAll(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("loads, validates, saves and disables fast invitations without changing other settings", async () => {
+test("saves dashboard invitation properties while disabled and toggles generation separately", async () => {
   const { fetchAdmin } = fixture();
   const preferences = { public_player_enabled: true, allowed_admin_ids: ["admin"] };
   const settings = { lifetime_minutes: 15, usage_limit: 2, privileges: ["playback_control"] };
@@ -25,19 +25,18 @@ test("loads, validates, saves and disables fast invitations without changing oth
     }
     return Response.json({ items: [] });
   });
-  render(<App />);
+  const { unmount } = render(<App />);
   const guestPlayer = await screen.findByRole("switch", { name: "Guest player" });
   const dashboardInvitation = within(guestPlayer.closest("footer")!).getByRole("switch", { name: "Dashboard invitation" });
+  const properties = screen.getByRole("button", { name: "Dashboard invitation properties" });
+  expect(dashboardInvitation).toBeEnabled();
   expect(dashboardInvitation).not.toBeChecked();
   fireEvent.click(dashboardInvitation);
   const panel = within(screen.getByRole("dialog", { name: "Dashboard invitation" }));
-  const enabled = await panel.findByRole("switch", { name: "Enable fast invitations" });
-  expect(panel.getByRole("link", { name: /invitation page/ })).toHaveAttribute("href", "./qr/");
-  expect(panel.queryByRole("link", { name: /download/i })).not.toBeInTheDocument();
-  expect(enabled).not.toBeChecked();
-  expect(panel.getByText("Fast invitations are disabled.")).toBeVisible();
-  fireEvent.click(enabled);
-  expect(dashboardInvitation).not.toBeChecked();
+  expect(panel.getByText("Save these properties before turning on dashboard invitations.")).toBeVisible();
+  expect(panel.queryByRole("link")).not.toBeInTheDocument();
+  expect(panel.queryByRole("switch")).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
   const saveButton = panel.getByRole("button", { name: "Save fast invitation settings" });
   const lifetime = panel.getByLabelText("Lifetime (minutes)");
   const uses = panel.getByLabelText("Usage limit");
@@ -57,24 +56,42 @@ test("loads, validates, saves and disables fast invitations without changing oth
   fireEvent.click(panel.getByLabelText("Playback control"));
   fireEvent.click(saveButton);
   expect(await panel.findByText("Fast invitation settings saved.")).toBeVisible();
-  expect(panel.getByText("Fast invitations are enabled.")).toBeVisible();
   expect(JSON.parse(String(save.mock.calls[0]?.[0]?.body))).toEqual({
+    fast_invitation: { enabled: false, settings },
+  });
+  expect(dashboardInvitation).not.toBeChecked();
+  fireEvent.click(panel.getByRole("button", { name: "Close dialog" }));
+
+  fireEvent.click(dashboardInvitation);
+  await screen.findByText("Dashboard generation enabled");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(dashboardInvitation).toBeChecked();
+  expect(JSON.parse(String(save.mock.calls[1]?.[0]?.body))).toEqual({
     fast_invitation: { enabled: true, settings },
   });
-  expect(dashboardInvitation).toBeChecked();
 
-  fireEvent.click(enabled);
-  fireEvent.click(saveButton);
-  expect(await panel.findByText("Fast invitations are disabled.")).toBeVisible();
-  expect(JSON.parse(String(save.mock.calls[1]?.[0]?.body))).toEqual({
+  save.mockResolvedValueOnce(Response.json({}, { status: 500 }));
+  fireEvent.click(dashboardInvitation);
+  expect(await within(guestPlayer.closest("footer")!).findByRole("alert")).toBeVisible();
+  expect(dashboardInvitation).toBeChecked();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  fireEvent.click(dashboardInvitation);
+  await screen.findByText("Dashboard generation disabled");
+  expect(JSON.parse(String(save.mock.calls[3]?.[0]?.body))).toEqual({
     fast_invitation: { enabled: false, settings },
   });
   expect(guestPlayer).toBeChecked();
   expect(dashboardInvitation).not.toBeChecked();
-  fireEvent.click(panel.getByRole("button", { name: "Close dialog" }));
-  fireEvent.click(dashboardInvitation);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(properties).toBeEnabled();
+
+  unmount();
+  render(<App />);
+  await screen.findByText("Dashboard generation disabled");
+  expect(screen.getByRole("switch", { name: "Dashboard invitation" })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Dashboard invitation properties" }));
   const reopened = within(screen.getByRole("dialog", { name: "Dashboard invitation" }));
-  expect(await reopened.findByRole("switch", { name: "Enable fast invitations" })).not.toBeChecked();
   expect(reopened.getByLabelText("Lifetime (minutes)")).toHaveValue(15);
   expect(reopened.getByLabelText("Usage limit")).toHaveValue(2);
   expect(reopened.getByLabelText("Playback control")).toBeChecked();

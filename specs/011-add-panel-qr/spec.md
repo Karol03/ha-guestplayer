@@ -10,7 +10,7 @@
 
 **Scope update (2026-12-18)**: Administrators can enable fast invitations and set their lifetime, usage limit, and permissions. When enabled, a Home Assistant dashboard can trigger creation and receive a fresh, ready-to-share invitation with those settings.
 
-**Dashboard setup update**: The **Dashboard invitation** switch next to **Guest player** shows the saved setting and opens the preset popup. The dashboard can embed GuestPlayer's built-in invitation page or open it on demand, without a GuestPlayer resource installation.
+**Dashboard setup update**: The **Dashboard invitation** switch next to **Guest player** enables or disables generation using the saved preset. The icon or name opens the properties dialog, where lifetime, usage limit, and privileges can be saved independently of enablement. Trying to enable generation without saved properties opens the dialog and leaves generation off. The dashboard can embed GuestPlayer's built-in invitation page or open it on demand, without a GuestPlayer resource installation.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -68,7 +68,7 @@ An administrator can still share the invitation link if the QR image is unavaila
 - The destination panel reduces the display size: the setup guidance states how to display the image without cropping it and to check scannability before sharing.
 - Internet access is unavailable, but the administrator can still reach Home Assistant and create invitations: QR generation and retrieval remain available without contacting an external QR service.
 - The guest-facing address is missing or invalid: fast generation reports the configuration error without creating an invitation.
-- Loading the default dashboard view or reloading an invitation result does not mint an invitation. An on-demand popup may explicitly request one invitation when opened.
+- Loading the default dashboard view or reloading an invitation result does not mint an invitation. The dedicated Ingress popup creates one invitation when explicitly opened and displays its QR and copyable URL. A manually placed dashboard button and external popup components are supported.
 
 ## Requirements *(mandatory)*
 

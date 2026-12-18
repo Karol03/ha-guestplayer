@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { renderInvitationQr } from "../../apps/admin/src/services/invitationQr";
 import { ADMIN_URL } from "../urls";
 
 const localInput = (date: Date) => {
@@ -69,12 +70,12 @@ test("admin can generate an invitation and review it without token leakage", asy
   expect(await downloadQr(page)).not.toEqual(firstPng);
 });
 
-test("the built QR page returns a fresh invitation inside an Ingress iframe without a card install", async ({ page }) => {
+test("the built QR pages generate manually or once per Ingress popup", async ({ page }) => {
   let requests = 0;
   const ingress = "/api/hassio_ingress/test-ingress";
   await page.route(`**${ingress}/**`, async (route) => {
     const url = new URL(route.request().url());
-    url.pathname = url.pathname.slice(ingress.length);
+    url.pathname = url.pathname.slice(ingress.length).replace(/^\/+/, "/");
     if (url.pathname === "/api/v1/admin/invitations/fast" && route.request().method() === "POST") {
       requests++;
     }
@@ -83,15 +84,29 @@ test("the built QR page returns a fresh invitation inside an Ingress iframe with
   });
   await page.goto(`${ADMIN_URL}/admin/`);
   const setting = page.getByRole("switch", { name: "Dashboard invitation", exact: true });
+  const properties = page.getByRole("button", { name: "Dashboard invitation properties" });
+  const dialog = page.getByRole("dialog", { name: "Dashboard invitation" });
   await expect(setting).not.toBeChecked();
-  await setting.click();
-  await page.getByRole("switch", { name: "Enable fast invitations" }).check();
+  await properties.getByText("Dashboard invitation", { exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await properties.locator("svg").click();
+  await expect(dialog).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(properties).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
   await page.getByLabel("Lifetime (minutes)").fill("15");
   await page.getByLabel("Usage limit").fill("3");
   await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
   await page.getByRole("button", { name: "Save fast invitation settings" }).click();
   await expect(page.getByText("Fast invitation settings saved.")).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(setting).not.toBeChecked();
+  await setting.click();
+  await expect(setting).toBeChecked();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
   await expect(setting).toBeChecked();
 
   await page.route(`${ADMIN_URL}/test-dashboard`, (route) =>
@@ -123,6 +138,83 @@ test("the built QR page returns a fresh invitation inside an Ingress iframe with
   await qr.evaluate((element) => { element.ownerDocument.defaultView?.location.reload(); });
   await expect(link).toHaveCount(0);
   expect(requests).toBe(2);
+
+  const popupUrl = `${ingress}//admin/qr/popup/`;
+  await page.evaluate((src) => {
+    const dialog = document.createElement("dialog");
+    const frame = document.createElement("iframe");
+    frame.id = "popup-qr";
+    frame.sandbox.add("allow-scripts", "allow-same-origin");
+    frame.src = src;
+    const button = document.createElement("button");
+    button.textContent = "Share guest invitation";
+    button.onclick = () => {
+      dialog.append(frame.cloneNode());
+      dialog.showModal();
+    };
+    dialog.onclick = (event) => {
+      if (event.target !== dialog) return;
+      dialog.replaceChildren();
+      dialog.close();
+    };
+    document.body.append(button, dialog);
+  }, popupUrl);
+  const openPopup = page.getByRole("button", { name: "Share guest invitation" });
+  const popup = page.frameLocator("#popup-qr");
+  const popupQr = popup.getByAltText("Guest invitation QR code");
+  const popupLink = popup.getByRole("textbox", { name: "Invitation link" });
+  const reopen = popup.getByText("Reopen the popup to generate a new invitation.");
+  expect(requests).toBe(2);
+  await openPopup.click();
+  await expect.poll(() => popupQr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const popupInvitation = await popupLink.inputValue();
+  expect(await popupQr.evaluate(async (actual: HTMLImageElement, expectedSrc) => {
+    const expected = new Image();
+    expected.src = expectedSrc;
+    await expected.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = expected.naturalWidth;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(expected, 0, 0);
+    const expectedPixels = canvas.toDataURL();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(actual, 0, 0);
+    return canvas.toDataURL() === expectedPixels;
+  }, await renderInvitationQr(popupInvitation))).toBe(true);
+  await expect(popup.locator("main")).toHaveText("Invitation link");
+  expect(requests).toBe(3);
+
+  await popupQr.evaluate((element) => element.ownerDocument.defaultView?.location.reload());
+  await expect(reopen).toBeVisible();
+  await expect(popupLink).toHaveCount(0);
+  expect(requests).toBe(3);
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith("/admin/qr/popup/") && response.request().isNavigationRequest()),
+    page.locator("#popup-qr").evaluate((element: HTMLIFrameElement) => { element.src = element.src; }),
+  ]);
+  await expect(reopen).toBeVisible();
+  await expect(popupQr).toHaveCount(0);
+  expect(requests).toBe(3);
+
+  await page.locator("dialog").dispatchEvent("click");
+  await openPopup.click();
+  await expect(popupLink).toBeVisible();
+  expect(await popupLink.inputValue()).not.toBe(popupInvitation);
+  expect(requests).toBe(4);
+  await page.locator("dialog").dispatchEvent("click");
+  await page.goto(`${ADMIN_URL}/admin/`);
+  await setting.click();
+  await expect(setting).not.toBeChecked();
+  await page.goto(`${ADMIN_URL}/test-dashboard`);
+  await page.evaluate((src) => {
+    const frame = document.createElement("iframe");
+    frame.id = "popup-qr";
+    frame.src = src;
+    document.body.append(frame);
+  }, popupUrl);
+  await expect(popup.getByRole("alert")).toContainText("Fast invitations are disabled");
+  await expect(popupLink).toHaveCount(0);
+  await expect(popupQr).toHaveCount(0);
 });
 
 test("admin can deactivate a device and access is denied afterward", async ({ page, context }) => {
@@ -338,7 +430,18 @@ test("admin page is protected without authorized ingress and is absent on the gu
   expect((await context.request.get(`${ADMIN_URL}/admin/qr/?generate=1`, {
     headers: { "X-HA-Verified-Source": "internet" },
   })).status()).toBe(404);
+  expect((await context.request.get(`${ADMIN_URL}/admin/qr/popup/`, {
+    headers: { "X-HA-Verified-User": "" },
+  })).status()).toBe(404);
+  expect((await context.request.get(`${ADMIN_URL}/admin/qr/popup/`, {
+    headers: {
+      "X-HA-Verified-User": "guest",
+      "X-HA-Verified-Source": "supervisor",
+      "X-HA-Verified-Groups": "system-users",
+    },
+  })).status()).toBe(404);
   expect((await request.get("/admin/")).status()).toBe(404);
   expect((await request.get("/admin/qr/")).status()).toBe(404);
+  expect((await request.get("/admin/qr/popup/")).status()).toBe(404);
   await context.close();
 });

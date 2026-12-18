@@ -4,20 +4,36 @@ import { postFastInvitation, type DashboardInvitation } from "./dashboard/ingres
 import { renderInvitationQr } from "./services/invitationQr";
 import "./styles/admin.css";
 
+const root = document.getElementById("root")!;
+const popup = root.hasAttribute("data-popup");
 const pageUrl = new URL(location.href);
-const generateOnOpen = pageUrl.searchParams.get("generate") === "1";
-if (generateOnOpen) {
+const endpoint = new URL(popup ? "../../../api/v1/admin/invitations/fast" : "../../api/v1/admin/invitations/fast", pageUrl);
+
+function consumeOpen(): boolean {
+  if (popup) {
+    const marker = "data-guestplayer-qr-opened";
+    const frame = window.frameElement;
+    if (history.state?.guestPlayerQrOpened || frame?.hasAttribute(marker)) return false;
+    // The iframe card can reassign src after reconnecting, not just reload the current entry.
+    frame?.setAttribute(marker, "");
+    history.replaceState({ ...history.state, guestPlayerQrOpened: true }, "");
+    return true;
+  }
+  if (pageUrl.searchParams.get("generate") !== "1") return false;
   pageUrl.searchParams.delete("generate");
   history.replaceState(history.state, "", pageUrl);
+  return true;
 }
-const endpoint = new URL("../../api/v1/admin/invitations/fast", pageUrl);
+
+const generateOnOpen = consumeOpen();
+const reopenMessage = "Reopen the popup to generate a new invitation.";
 
 function InvitationPage() {
   const active = useRef<AbortController | null>(null);
   const [result, setResult] = useState<DashboardInvitation | null>(null);
   const [image, setImage] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(generateOnOpen);
 
   const generate = useCallback(async () => {
     if (active.current) return;
@@ -73,24 +89,29 @@ function InvitationPage() {
     };
   }, [generate]);
 
-  return <main className="admin admin-main">
+  return <main className={`admin admin-main${popup ? " qr-popup" : ""}`}>
     <div className="token-result">
-      <button className="action-button primary" type="button" disabled={busy} onClick={() => void generate()}>
+      {!popup && <button className="action-button primary" type="button" disabled={busy} onClick={() => void generate()}>
         Generate guest invitation
-      </button>
+      </button>}
       {busy && <p role="status">Generating guest invitation...</p>}
+      {popup && !busy && !result && !error && <p role="status">{reopenMessage}</p>}
       {image && <img src={image} alt="Guest invitation QR code" onError={() => {
         setImage("");
         setError("Could not render the QR code. You can still copy the invitation link.");
       }} />}
       {error && <p className="error" role="alert">{error}</p>}
       {result && <>
-        <label>Invitation link<input readOnly value={result.url} onFocus={(event) => event.currentTarget.select()} /></label>
-        <p>Expires: <time dateTime={result.expiresAt}>{new Date(result.expiresAt).toLocaleString()}</time></p>
-        <p>Share this invitation only where intended viewers can see it.</p>
+        <label><span className={popup ? "sr-only" : undefined}>Invitation link</span>
+          <input readOnly value={result.url} onFocus={(event) => event.currentTarget.select()} />
+        </label>
+        {!popup && <>
+          <p>Expires: <time dateTime={result.expiresAt}>{new Date(result.expiresAt).toLocaleString()}</time></p>
+          <p>Share this invitation only where intended viewers can see it.</p>
+        </>}
       </>}
     </div>
   </main>;
 }
 
-createRoot(document.getElementById("root")!).render(<InvitationPage />);
+createRoot(root).render(<InvitationPage />);

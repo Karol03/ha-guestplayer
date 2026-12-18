@@ -8,8 +8,9 @@
 
 ## Built-in invitation page
 
-- The **Dashboard invitation** switch beside **Guest player** reflects the saved preset and opens the preset dialog on activation.
-- GuestPlayer serves `/admin/qr/` through Ingress. A Home Assistant administrator can place it in an Ingress-capable iframe or an on-demand popup without installing a GuestPlayer dashboard resource. The plain URL only creates on an explicit click. For an explicitly opened popup, `?generate=1` triggers one POST after the page initializes, then is removed so reloading the result does not generate another invitation. Do not configure this parameter in an always-mounted dashboard iframe.
+- The **Dashboard invitation** switch beside **Guest player** reflects and changes saved enablement without changing the preset properties. The adjacent icon or name opens the properties dialog for lifetime, usage limit, and privileges. Saving properties preserves enablement. When no properties are saved, attempting to enable opens this dialog and leaves generation disabled.
+- GuestPlayer serves `/admin/qr/` through Ingress for manual generation. Its existing `?generate=1` behavior is preserved. The dedicated `/admin/qr/popup/` page creates one invitation per newly opened popup and displays only its QR and copyable link on success. Reloading or reconnecting the same frame does not trigger generation. Do not configure either automatically generating URL in an always-mounted dashboard iframe.
+- The on-demand dashboard popup requires manual placement of a button and an Ingress-capable popup host such as Browser Mod with `ha-addon-iframe-card`. No GuestPlayer dashboard resource is needed. The iframe card's URL is `<addon-slug>/qr/popup/`, relative to the app's `/admin/` Ingress entry.
 - The page loads the verified administrator identity from `GET /api/v1/admin/invitations/fast/context` and passes it to the existing CSRF-protected POST as a consistency check. Both requests are relative to the same Ingress base. No creation occurs in the page or context GET.
 
 ## Legacy standalone card
@@ -26,9 +27,9 @@ If the frontend ingress command or session is unavailable, show an actionable er
 
 | State | Expected behavior |
 | --- | --- |
-| Idle | Show a labeled **Generate guest invitation** control to the authorized operator. Mounting the plain page or reloading the result does not generate an invitation. |
+| Idle | The manual page shows a labeled **Generate guest invitation** control. Mounting the plain page or reloading the result does not generate an invitation. |
 | In progress | Clear the previous result, indicate the request is pending, and prevent a second click while it is outstanding. |
-| Success | Show the new QR with an accessible text description, the copyable guest-facing link, and its expiry. Generate the image locally from exactly that link. |
+| Success | Show the new QR with an accessible text description and the copyable guest-facing link below it. The manual page also shows expiry and sharing guidance. Generate the image locally from exactly that link. |
 | Creation failed | Show a useful disabled, access, configuration, or availability message with no prior link or QR. Do not retry the creation request automatically. |
 | QR render failed | Report the render failure and leave the freshly created link copyable. Never substitute the previous QR. |
 | Session lost / card removed | Clear the result and ignore late requests or QR completions; no dashboard persistence or state broadcast. |
