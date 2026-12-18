@@ -13,7 +13,7 @@ const putConfig = <Result>(body: object) => apiClient<Result>("/config", {
   method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 });
 export const saveConfig = (body: Partial<AdminConfig>) => putConfig<{ status: string }>(body);
-export type AutoCleaningChange = { enabled: boolean } | { delay_minutes: number };
+export type AutoCleaningChange = { enabled: boolean } | { delay_minutes: number; dashboard_delay_minutes: number };
 export const saveAutoCleaning = (change: AutoCleaningChange) =>
   putConfig<{ status: string; auto_cleaning: AutoCleaningSettings }>({ auto_cleaning: change });
 export const getDevices = () => apiClient<{ items: AdminDevice[] }>("/devices");

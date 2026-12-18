@@ -43,22 +43,28 @@ for the entire add-on.
 
 ### Automatically remove empty invitations
 
-Select **Auto-cleaning** in the admin footer to open its properties. Save the number of minutes
-to wait after an invitation is created, then turn on the separate switch. Auto-cleaning starts
-off. When enabled, GuestPlayer checks at startup and once per minute, even if the panel is closed.
-It permanently deletes invitations that have reached the delay and have no associated devices,
-even if their links or QR codes would otherwise still be valid. An associated device protects
-the invitation even if that device is inactive.
+Select **Auto-cleaning** in the admin footer to open its properties. Save both delays in minutes:
+one for invitations created directly in the add-on and one for **Dashboard invitation** links.
+Then turn on the separate switch. GuestPlayer checks at startup and once per minute, even if the
+panel is closed. It permanently deletes invitations that have reached their own delay since
+creation and have no associated devices, even if their links or QR codes are still valid.
 
-Turning the switch off stops age-based deletion and keeps the saved delay. Normal expiry cleanup
-and manual invitation management are unchanged.
+An associated device protects the invitation even if inactive. Older invitations whose source
+was not recorded are also excluded from age-based deletion. Turning the switch off keeps both
+delays. Normal expiry cleanup and manual invitation management are unchanged.
+
+Auto-cleaning starts off on new installs. If it was already on before the upgrade, the saved
+delay is copied once to the dashboard setting so cleanup stays enabled. You can then change
+either delay independently.
 
 ### Fast invitations from a Home Assistant dashboard
 
 In GuestPlayer, select the **Dashboard invitation** icon or name beside **Guest player** to
 open its properties and save the lifetime, usage limit, and privileges. Use the separate switch
 to turn dashboard invitations on or off. If you try to turn it on before saving properties,
-the dialog opens and the switch stays off. Changes only affect future invitations.
+the dialog opens and the switch stays off. Changes only affect future invitations. In the admin
+overview, dashboard-generated invitations have a slightly lighter card and a **Dashboard
+invitation** label.
 
 GuestPlayer ships a dedicated Home Assistant Ingress page at `/admin/qr/popup/`. It creates
 one invitation when the popup opens and shows only the QR code and copyable URL on success.

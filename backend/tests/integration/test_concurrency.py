@@ -8,7 +8,7 @@ from app.core import connect
 from app.guest_app import app
 from app.services.access_tokens import redeem_invitation
 from app.services.auto_cleaning import (
-    AutoCleaningToggle,
+    AutoCleaningUpdate,
     clean_empty_invitations,
     save_auto_cleaning,
 )
@@ -75,9 +75,10 @@ def test_age_cleanup_serializes_with_join_and_disable(
     current = datetime.now(UTC)
     with connect() as db:
         db.execute(
-            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":1}' WHERE id=1"""
+            """UPDATE configuration SET auto_cleaning=
+            '{"enabled":true,"delay_minutes":5,"dashboard_delay_minutes":1}' WHERE id=1"""
         )
-        db.execute("UPDATE invitations SET created_at=? WHERE id=?",
+        db.execute("UPDATE invitations SET created_at=?, source='dashboard' WHERE id=?",
                    ((current - timedelta(minutes=2)).isoformat(), invitation_id))
 
     first_writing, second_started, release = Event(), Event(), Event()
@@ -95,7 +96,7 @@ def test_age_cleanup_serializes_with_join_and_disable(
             if operation == "cleanup":
                 clean_empty_invitations(db, current)
             elif operation == "disable":
-                save_auto_cleaning(db, AutoCleaningToggle(enabled=False))
+                save_auto_cleaning(db, AutoCleaningUpdate(enabled=False))
             else:
                 return redeem_invitation(db, token, DeviceSummary(), current)
 

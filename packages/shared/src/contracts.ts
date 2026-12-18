@@ -45,6 +45,7 @@ export interface AdminDevice {
 
 export interface AdminInvitation {
   id: string;
+  source: "addon" | "dashboard" | "unknown";
   status: "active" | "inactive" | "full";
   start_at: string;
   end_at: string;
@@ -80,8 +81,8 @@ export type FastInvitationPreset =
   | { enabled: true; settings: FastInvitationSettings };
 
 export type AutoCleaningSettings =
-  | { enabled: false; delay_minutes: number | null }
-  | { enabled: true; delay_minutes: number };
+  | { enabled: false; delay_minutes: number | null; dashboard_delay_minutes: number | null }
+  | { enabled: true; delay_minutes: number; dashboard_delay_minutes: number };
 
 export interface AdminConfig {
   public_player_enabled: boolean;

@@ -19,6 +19,7 @@ def test_creation_generates_64_random_bytes_as_base64(tmp_path, monkeypatch) -> 
             1,
             ["volume"],
             current,
+            source="addon",
         )
     assert len(token) == 88
     assert invitation["usage_count"] == 0
@@ -56,11 +57,14 @@ def test_creation_rejects_invalid_date_range(tmp_path, monkeypatch) -> None:
     current = datetime.now(UTC)
     with core.connect() as db, pytest.raises(HTTPException, match="end_at must be after start_at"):
         create_invitation(
-            db, current + timedelta(hours=2), current + timedelta(hours=1), 1, ["volume"], current,
+            db, current + timedelta(hours=2), current + timedelta(hours=1), 1, ["volume"], current, source="addon",
         )
 
 
-def test_auto_cleaning_uses_creation_age_and_all_associated_devices(tmp_path, monkeypatch, issue_access) -> None:
+@pytest.mark.parametrize(("short", "long"), [("addon", "dashboard"), ("dashboard", "addon")])
+def test_auto_cleaning_uses_each_creation_age_and_protects_linked_and_legacy(
+    tmp_path, monkeypatch, issue_access, short, long,
+) -> None:
     from app.services.auto_cleaning import clean_empty_invitations
 
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
@@ -71,9 +75,15 @@ def test_auto_cleaning_uses_creation_age_and_all_associated_devices(tmp_path, mo
         old, _ = create_invitation_row(db, ["volume"], start_offset=180, end_offset=7200)
         edge, _ = create_invitation_row(db)
         young, _ = create_invitation_row(db)
-        for invitation, age in ((old, 120), (edge, 60), (young, 59.999999), (linked, 120)):
-            db.execute("UPDATE invitations SET created_at=? WHERE id=?",
-                       ((current - timedelta(seconds=age)).isoformat(), invitation))
+        other, _ = create_invitation_row(db)
+        other_edge, _ = create_invitation_row(db)
+        legacy, _ = create_invitation_row(db)
+        for invitation, age, source in (
+            (old, 120, short), (edge, 60, short), (young, 59.999999, short),
+            (other, 120, long), (other_edge, 180, long), (linked, 240, long), (legacy, 240, "unknown"),
+        ):
+            db.execute("UPDATE invitations SET created_at=?, source=? WHERE id=?",
+                       ((current - timedelta(seconds=age)).isoformat(), source, invitation))
         db.execute("UPDATE devices SET active=0 WHERE id=?", (device,))
         db.execute("UPDATE invitations SET usage_count=1 WHERE id=?", (old,))
 
@@ -86,17 +96,16 @@ def test_auto_cleaning_uses_creation_age_and_all_associated_devices(tmp_path, mo
             return {row["id"] for row in db.execute("SELECT id FROM invitations")}
 
     run()
-    assert remaining() == {old, edge, young, linked}
+    assert remaining() == {old, edge, young, other, other_edge, linked, legacy}
     with core.connect() as db:
+        delays = {short: 1, long: 3}
         db.execute(
-            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":3}' WHERE id=1"""
+            "UPDATE configuration SET auto_cleaning=json_set(auto_cleaning, '$.enabled', json('true'), "
+            "'$.delay_minutes', ?, '$.dashboard_delay_minutes', ?) WHERE id=1",
+            (delays["addon"], delays["dashboard"]),
         )
     run()
-    assert remaining() == {old, edge, young, linked}
-    with core.connect() as db:
-        db.execute("UPDATE configuration SET auto_cleaning=json_set(auto_cleaning,'$.delay_minutes',1) WHERE id=1")
-    run()
-    assert remaining() == {young, linked}
+    assert remaining() == {young, other, linked, legacy}
     with core.connect() as db:
         assert db.execute("SELECT id FROM devices").fetchone()["id"] == device
         assert db.execute("SELECT 1 FROM invitation_privileges WHERE invitation_id=?", (old,)).fetchone() is None

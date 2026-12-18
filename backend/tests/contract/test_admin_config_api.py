@@ -104,15 +104,17 @@ def test_auto_cleaning_requires_admin_and_preserves_partial_config(tmp_path, mon
     core.run_migrations()
     headers = {**ADMIN, "X-GuestPlayer-CSRF": "1"}
     path = "/api/v1/admin/config"
-    settings = {"enabled": True, "delay_minutes": 15}
+    settings = {"enabled": True, "delay_minutes": 15, "dashboard_delay_minutes": 5}
     with TestClient(app) as client:
         initial = client.get(path, headers=headers).json()["configuration"]
-        assert initial["auto_cleaning"] == {"enabled": False, "delay_minutes": None}
+        assert initial["auto_cleaning"] == {"enabled": False, "delay_minutes": None, "dashboard_delay_minutes": None}
         assert client.put(path, headers={**headers, "X-HA-Verified-Groups": "system-users"}, json={
             "auto_cleaning": settings,
         }).status_code == 403
         assert client.get(path, headers=headers).json()["configuration"] == initial
-        assert client.put(path, headers=headers, json={"auto_cleaning": settings}).json() == {"status": "saved"}
+        assert client.put(path, headers=headers, json={"auto_cleaning": settings}).json() == {
+            "status": "saved", "auto_cleaning": settings,
+        }
         config = {**initial, "auto_cleaning": settings}
         assert client.get(path, headers=headers).json()["configuration"] == config
         assert client.put(path, headers=headers, json={"public_player_enabled": False}).status_code == 200
@@ -120,13 +122,23 @@ def test_auto_cleaning_requires_admin_and_preserves_partial_config(tmp_path, mon
         for invalid in (
             None,
             {"enabled": True, "delay_minutes": None},
+            {"enabled": False, "delay_minutes": None, "dashboard_delay_minutes": 10},
             {"enabled": 1, "delay_minutes": 15},
             *({"enabled": False, "delay_minutes": value} for value in (0, 525_601, 1.5, "15", True)),
+            *({"delay_minutes": 20, "dashboard_delay_minutes": value}
+              for value in (None, 0, 525_601, 1.5, "15", True)),
         ):
             assert client.put(path, headers=headers, json={
                 "auto_cleaning": invalid, "public_player_enabled": True,
             }).status_code == 422
             assert client.get(path, headers=headers).json()["configuration"] == config
+        assert client.put(path, headers=headers, json={
+            "auto_cleaning": {"enabled": False, "delay_minutes": None},
+        }).json() == {"status": "saved"}
+        assert client.get(path, headers=headers).json()["configuration"] == {
+            **config,
+            "auto_cleaning": {**settings, "enabled": False, "delay_minutes": None},
+        }
 
 
 def test_auto_cleaning_actions_preserve_other_sessions_changes(tmp_path, monkeypatch) -> None:
@@ -140,14 +152,24 @@ def test_auto_cleaning_actions_preserve_other_sessions_changes(tmp_path, monkeyp
 
         assert save({"enabled": True}).status_code == 422
         assert save({"delay_minutes": None}).status_code == 422
+        assert save({"enabled": True, "delay_minutes": 15}).status_code == 422
+        assert save({"delay_minutes": 15, "dashboard_delay_minutes": 5}).json()["auto_cleaning"] == {
+            "enabled": False, "delay_minutes": 15, "dashboard_delay_minutes": 5,
+        }
         assert save({"enabled": True, "delay_minutes": 15}).json() == {"status": "saved"}
 
         # A properties dialog opened while enabled can save after another session disables it.
-        assert save({"enabled": False}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 15}
-        assert save({"delay_minutes": 30}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 30}
+        assert save({"enabled": False}).json()["auto_cleaning"] == {
+            "enabled": False, "delay_minutes": 15, "dashboard_delay_minutes": 5,
+        }
+        assert save({"delay_minutes": 30, "dashboard_delay_minutes": 10}).json()["auto_cleaning"] == {
+            "enabled": False, "delay_minutes": 30, "dashboard_delay_minutes": 10,
+        }
 
         # A switch loaded at 30 minutes can be used after another session updates the delay.
-        assert save({"delay_minutes": 60}).json()["auto_cleaning"] == {"enabled": False, "delay_minutes": 60}
-        expected = {"enabled": True, "delay_minutes": 60}
+        assert save({"delay_minutes": 60}).json()["auto_cleaning"] == {
+            "enabled": False, "delay_minutes": 60, "dashboard_delay_minutes": 10,
+        }
+        expected = {"enabled": True, "delay_minutes": 60, "dashboard_delay_minutes": 10}
         assert save({"enabled": True}).json()["auto_cleaning"] == expected
         assert client.get(path, headers=headers).json()["configuration"]["auto_cleaning"] == expected

@@ -5,7 +5,7 @@ import { InvitationOverview } from "./InvitationOverview";
 
 const now = Date.parse("2026-12-18T12:00:00Z");
 const invitation: AdminInvitation = {
-  id: "first", status: "active", start_at: "2026-12-18T11:00:00Z", end_at: "2026-12-18T13:00:00Z",
+  id: "first", source: "addon", status: "active", start_at: "2026-12-18T11:00:00Z", end_at: "2026-12-18T13:00:00Z",
   usage_count: 7, usage_limit: 16, privileges: ["volume"], created_at: "2026-12-18T10:00:00Z",
 };
 const device: AdminDevice = {
@@ -44,6 +44,30 @@ test("groups every device by invitation and displays recorded usage and local st
   expect(within(screen.getByRole("article", { name: "Invitation future" })).getByText("Scheduled")).toBeVisible();
   expect(within(screen.getByRole("article", { name: "Invitation past" })).getByText("Expired")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Devices without a matching invitation" })).getByRole("button", { name: /Legacy device/ })).toBeEnabled();
+});
+
+test("distinguishes dashboard invitations without replacing their status or actions", () => {
+  const onPermissions = vi.fn();
+  render(<InvitationOverview data={{
+    invitations: [
+      invitation, { ...invitation, id: "quick", source: "dashboard" },
+      { ...invitation, id: "legacy", source: "unknown" },
+    ],
+    devices: [],
+  }} loading={false} error="" onRetry={vi.fn()} onPermissions={onPermissions}
+    onInvitationAction={vi.fn()} onDevice={vi.fn()} now={now} />);
+
+  const quick = screen.getByRole("article", { name: "Invitation quick" });
+  expect(quick).toHaveClass("invitation-card--dashboard");
+  expect(within(quick).getByText("Dashboard invitation")).toBeVisible();
+  expect(within(quick).getByText("Active")).toBeVisible();
+  fireEvent.click(within(quick).getByRole("button", { name: "Permissions: quick" }));
+  expect(onPermissions).toHaveBeenCalledWith("quick");
+  for (const id of ["first", "legacy"]) {
+    const card = screen.getByRole("article", { name: `Invitation ${id}` });
+    expect(card).not.toHaveClass("invitation-card--dashboard");
+    expect(within(card).queryByText("Dashboard invitation")).not.toBeInTheDocument();
+  }
 });
 
 test("keeps failed overview reads distinct from an empty overview and offers retry", () => {

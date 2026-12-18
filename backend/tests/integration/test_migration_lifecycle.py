@@ -58,10 +58,36 @@ def test_auto_cleaning_migration_defaults_off(tmp_path, monkeypatch, upgrade) ->
     core.run_migrations()
     with core.connect() as db:
         config = db.execute("SELECT public_player_enabled, auto_cleaning FROM configuration WHERE id=1").fetchone()
-        assert json.loads(config["auto_cleaning"]) == {"enabled": False, "delay_minutes": None}
+        assert json.loads(config["auto_cleaning"]) == {
+            "enabled": False, "delay_minutes": None, "dashboard_delay_minutes": None,
+        }
         if upgrade:
             assert config["public_player_enabled"] == 0
-            assert db.execute("SELECT id FROM invitations").fetchone()["id"] == invitation_id
+            assert tuple(db.execute("SELECT id, source FROM invitations").fetchone()) == (invitation_id, "unknown")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_dashboard_delay_upgrade_initializes_only_when_enabled(tmp_path, monkeypatch, enabled) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    previous = {"enabled": enabled, "delay_minutes": 15}
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:13])
+        core.run_migrations()
+        with core.connect() as db:
+            db.execute("UPDATE configuration SET auto_cleaning=? WHERE id=1", (json.dumps(previous),))
+
+    core.run_migrations()
+    with core.connect() as db:
+        assert json.loads(db.execute("SELECT auto_cleaning FROM configuration").fetchone()[0]) == {
+            **previous, "dashboard_delay_minutes": 15 if enabled else None,
+        }
+        db.execute("UPDATE configuration SET auto_cleaning=json_set(auto_cleaning,'$.dashboard_delay_minutes',5)")
+
+    core.run_migrations()
+    with core.connect() as db:
+        assert json.loads(db.execute("SELECT auto_cleaning FROM configuration").fetchone()[0]) == {
+            **previous, "dashboard_delay_minutes": 5,
+        }
 
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:

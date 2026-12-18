@@ -17,7 +17,7 @@ test("saves dashboard invitation properties while disabled and toggles generatio
   const { fetchAdmin } = fixture();
   const preferences = {
     public_player_enabled: true, allowed_admin_ids: ["admin"],
-    auto_cleaning: { enabled: false, delay_minutes: null },
+    auto_cleaning: { enabled: false, delay_minutes: null, dashboard_delay_minutes: null },
   };
   const settings = { lifetime_minutes: 15, usage_limit: 2, privileges: ["playback_control"] };
   let preset: FastInvitationPreset = { enabled: false, settings: null };
@@ -107,7 +107,9 @@ test("saves dashboard invitation properties while disabled and toggles generatio
   expect(screen.getByRole("dialog", { name: "New invitation" })).toBeVisible();
 });
 
-function autoCleaningFixture(initial: AutoCleaningSettings = { enabled: false, delay_minutes: null }) {
+function autoCleaningFixture(initial: AutoCleaningSettings = {
+  enabled: false, delay_minutes: null, dashboard_delay_minutes: null,
+}) {
   const { fetchAdmin } = fixture();
   let settings = initial;
   const save = vi.fn(async (body: { auto_cleaning: Partial<AutoCleaningSettings> }) => {
@@ -129,8 +131,11 @@ function autoCleaningFixture(initial: AutoCleaningSettings = { enabled: false, d
   return save;
 }
 
-test("requires a valid Auto-cleaning delay before enabling from the admin footer", async () => {
-  const save = autoCleaningFixture();
+test.each([
+  { enabled: false, delay_minutes: 15, dashboard_delay_minutes: null },
+  { enabled: false, delay_minutes: null, dashboard_delay_minutes: 5 },
+] as const)("requires both Auto-cleaning delays before enabling (%o)", async (initial) => {
+  const save = autoCleaningFixture(initial);
   render(<App />);
   const footer = within(screen.getByRole("contentinfo"));
   const toggle = footer.getByRole("switch", { name: "Auto-cleaning" });
@@ -138,19 +143,24 @@ test("requires a valid Auto-cleaning delay before enabling from the admin footer
   await waitFor(() => expect(toggle).toBeEnabled());
   fireEvent.click(toggle);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  expect(dialog.getByText(/save a delay before/i)).toBeVisible();
-  const delay = dialog.getByLabelText("Delete empty invitations after (minutes)");
+  expect(dialog.getByText(/save both delays before/i)).toBeVisible();
+  const addon = dialog.getByLabelText("Add-on invitation delay (minutes)");
+  const dashboard = dialog.getByLabelText("Dashboard invitation delay (minutes)");
   const submit = dialog.getByRole("button", { name: "Save Auto-cleaning settings" });
-  for (const invalid of ["", "0", "1.5", "525601"]) {
-    fireEvent.change(delay, { target: { value: invalid } });
-    fireEvent.click(submit);
-    expect(dialog.getByRole("alert")).toHaveTextContent("1 and 525,600");
+  fireEvent.change(addon, { target: { value: "15" } });
+  fireEvent.change(dashboard, { target: { value: "5" } });
+  for (const [field, valid, name] of [[addon, "15", "add-on"], [dashboard, "5", "dashboard"]] as const) {
+    for (const invalid of ["", "0", "1.5", "525601"]) {
+      fireEvent.change(field, { target: { value: invalid } });
+      fireEvent.click(submit);
+      expect(dialog.getByRole("alert")).toHaveTextContent(`1 and 525,600 minutes for the ${name}`);
+    }
+    fireEvent.change(field, { target: { value: valid } });
   }
   expect(save).not.toHaveBeenCalled();
-  fireEvent.change(delay, { target: { value: "15" } });
   fireEvent.click(submit);
   await dialog.findByText("Auto-cleaning settings saved.");
-  expect(save).toHaveBeenLastCalledWith({ auto_cleaning: { delay_minutes: 15 } });
+  expect(save).toHaveBeenLastCalledWith({ auto_cleaning: { delay_minutes: 15, dashboard_delay_minutes: 5 } });
   expect(toggle).not.toBeChecked();
   fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
   fireEvent.click(toggle);
@@ -159,8 +169,8 @@ test("requires a valid Auto-cleaning delay before enabling from the admin footer
   expect(footer.getByRole("switch", { name: "Dashboard invitation" })).not.toBeChecked();
 });
 
-test("keeps the saved Auto-cleaning switch and delay after rejected changes", async () => {
-  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15 });
+test("keeps the saved Auto-cleaning switch and delays after rejected changes", async () => {
+  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15, dashboard_delay_minutes: 5 });
   const reject = () => Response.json({ error: { message: "Configuration could not be saved." } }, { status: 503 });
   render(<App />);
   const footer = within(screen.getByRole("contentinfo"));
@@ -174,8 +184,9 @@ test("keeps the saved Auto-cleaning switch and delay after rejected changes", as
   const properties = footer.getByRole("button", { name: "Auto-cleaning properties" });
   fireEvent.click(properties);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  const delay = dialog.getByLabelText("Delete empty invitations after (minutes)");
+  const delay = dialog.getByLabelText("Add-on invitation delay (minutes)");
   fireEvent.change(delay, { target: { value: "30" } });
+  fireEvent.change(dialog.getByLabelText("Dashboard invitation delay (minutes)"), { target: { value: "10" } });
   save.mockResolvedValueOnce(reject());
   fireEvent.click(dialog.getByRole("button", { name: "Save Auto-cleaning settings" }));
   expect(await dialog.findByRole("alert")).toHaveTextContent("Configuration could not be saved.");
@@ -183,11 +194,12 @@ test("keeps the saved Auto-cleaning switch and delay after rejected changes", as
   fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
   fireEvent.click(properties);
   const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  expect(reopened.getByLabelText("Delete empty invitations after (minutes)")).toHaveValue(15);
+  expect(reopened.getByLabelText("Add-on invitation delay (minutes)")).toHaveValue(15);
+  expect(reopened.getByLabelText("Dashboard invitation delay (minutes)")).toHaveValue(5);
 });
 
 test("shows the latest saved Auto-cleaning settings returned after a cross-session edit", async () => {
-  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15 });
+  const save = autoCleaningFixture({ enabled: true, delay_minutes: 15, dashboard_delay_minutes: 5 });
   render(<App />);
   const footer = within(screen.getByRole("contentinfo"));
   const toggle = footer.getByRole("switch", { name: "Auto-cleaning" });
@@ -195,23 +207,28 @@ test("shows the latest saved Auto-cleaning settings returned after a cross-sessi
   await waitFor(() => expect(toggle).toBeChecked());
   fireEvent.click(properties);
   const dialog = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  fireEvent.change(dialog.getByLabelText("Delete empty invitations after (minutes)"), { target: { value: "30" } });
-  save.mockResolvedValueOnce(Response.json({ status: "saved", auto_cleaning: { enabled: false, delay_minutes: 30 } }));
+  fireEvent.change(dialog.getByLabelText("Add-on invitation delay (minutes)"), { target: { value: "30" } });
+  save.mockResolvedValueOnce(Response.json({
+    status: "saved", auto_cleaning: { enabled: false, delay_minutes: 30, dashboard_delay_minutes: 5 },
+  }));
   fireEvent.click(dialog.getByRole("button", { name: "Save Auto-cleaning settings" }));
   await dialog.findByText("Auto-cleaning settings saved.");
   fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
   expect(toggle).not.toBeChecked();
-  save.mockResolvedValueOnce(Response.json({ status: "saved", auto_cleaning: { enabled: true, delay_minutes: 60 } }));
+  save.mockResolvedValueOnce(Response.json({
+    status: "saved", auto_cleaning: { enabled: true, delay_minutes: 60, dashboard_delay_minutes: 10 },
+  }));
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).toBeChecked());
   fireEvent.click(properties);
   const reopened = within(screen.getByRole("dialog", { name: "Auto-cleaning" }));
-  expect(reopened.getByLabelText("Delete empty invitations after (minutes)")).toHaveValue(60);
+  expect(reopened.getByLabelText("Add-on invitation delay (minutes)")).toHaveValue(60);
+  expect(reopened.getByLabelText("Dashboard invitation delay (minutes)")).toHaveValue(10);
 });
 
 function fixture() {
   const invitation: AdminInvitation = {
-    id: "invitation-1", status: "active", usage_count: 1, usage_limit: 2, privileges: ["volume"],
+    id: "invitation-1", source: "addon", status: "active", usage_count: 1, usage_limit: 2, privileges: ["volume"],
     start_at: new Date(Date.now() - 3_600_000).toISOString(),
     end_at: new Date(Date.now() + 3_600_000).toISOString(),
     created_at: new Date().toISOString(),
@@ -223,7 +240,7 @@ function fixture() {
       configuration: {
         public_player_enabled: true,
         fast_invitation: { enabled: false, settings: null },
-        auto_cleaning: { enabled: false, delay_minutes: null },
+        auto_cleaning: { enabled: false, delay_minutes: null, dashboard_delay_minutes: null },
       },
     });
     if (url.endsWith("/health")) return Response.json({}, { status: 503 });

@@ -41,7 +41,6 @@ from app.core import (
 )
 from app.db.backup import backup_database
 from app.services.auto_cleaning import (
-    AutoCleaningSettings,
     AutoCleaningSettingsUnavailable,
     AutoCleaningUpdate,
     clean_empty_invitations,
@@ -62,7 +61,7 @@ class AdminConfig(BaseModel):
         default_factory=lambda: FastInvitationPreset(enabled=False, settings=None),
     )
     auto_cleaning: AutoCleaningUpdate = Field(
-        default_factory=lambda: AutoCleaningSettings(enabled=False, delay_minutes=None),
+        default_factory=lambda: AutoCleaningUpdate(enabled=False),
     )
 
     @field_validator("allowed_admin_ids")
@@ -147,8 +146,8 @@ def save_admin_config(payload: AdminConfig) -> dict[str, Any]:
             except AutoCleaningSettingsUnavailable as exc:
                 raise HTTPException(503, str(exc)) from exc
             except ValidationError as exc:
-                raise HTTPException(422, "configure an auto-cleaning delay before enabling") from exc
-            if not isinstance(payload.auto_cleaning, AutoCleaningSettings):
+                raise HTTPException(422, "configure both auto-cleaning delays before enabling") from exc
+            if not payload.auto_cleaning.is_legacy_full_save:
                 result["auto_cleaning"] = saved.model_dump()
         if payload.allowed_admin_ids is not None:
             db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1",

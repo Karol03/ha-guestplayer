@@ -72,14 +72,15 @@ test("admin can generate an invitation and review it without token leakage", asy
 
 test("the built QR pages generate manually or once per Ingress popup", async ({ page }) => {
   let requests = 0;
+  let dashboardInvitationId: string | undefined;
   const ingress = "/api/hassio_ingress/test-ingress";
   await page.route(`**${ingress}/**`, async (route) => {
     const url = new URL(route.request().url());
     url.pathname = url.pathname.slice(ingress.length).replace(/^\/+/, "/");
-    if (url.pathname === "/api/v1/admin/invitations/fast" && route.request().method() === "POST") {
-      requests++;
-    }
+    const createsDashboard = url.pathname === "/api/v1/admin/invitations/fast" && route.request().method() === "POST";
+    if (createsDashboard) requests++;
     const response = await route.fetch({ url: url.href });
+    if (createsDashboard && response.ok()) dashboardInvitationId = (await response.json()).invitation.id;
     await route.fulfill({ response });
   });
   await page.goto(`${ADMIN_URL}/admin/`);
@@ -243,6 +244,40 @@ test("the built QR pages generate manually or once per Ingress popup", async ({ 
   await expect(popup.getByRole("alert")).toContainText("Fast invitations are disabled");
   await expect(popupLink).toHaveCount(0);
   await expect(popupQr).toHaveCount(0);
+
+  const headers = { "X-GuestPlayer-CSRF": "1" };
+  const path = `${ADMIN_URL}/api/v1/admin/invitations`;
+  const manual = await page.request.post(path, { headers, data: {
+    start_at: new Date().toISOString(),
+    end_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    usage_limit: 1,
+    privileges: ["volume"],
+  } });
+  expect(manual.ok()).toBe(true);
+  const { invitation: { id: addonInvitationId } } = await manual.json();
+  try {
+    expect(dashboardInvitationId).toBeTruthy();
+    await page.goto(`${ADMIN_URL}/admin/`);
+    const dashboard = page.getByRole("article", { name: `Invitation ${dashboardInvitationId}`, exact: true });
+    const addon = page.getByRole("article", { name: `Invitation ${addonInvitationId}`, exact: true });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.reload();
+      await expect(dashboard.getByText("Dashboard invitation", { exact: true })).toBeVisible();
+      await expect(addon).toBeVisible();
+      await expect(addon.getByText("Dashboard invitation", { exact: true })).toHaveCount(0);
+      const regular = await addon.evaluate((card) =>
+        getComputedStyle(card).backgroundColor.match(/\d+/g)!.map(Number));
+      const lighter = await dashboard.evaluate((card) =>
+        getComputedStyle(card).backgroundColor.match(/\d+/g)!.map(Number));
+      expect(lighter).toHaveLength(3);
+      expect(lighter.every((channel, i) => channel > regular[i])).toBe(true);
+    }
+    await dashboard.getByRole("button", { name: /Permissions:/ }).click();
+    await expect(page.getByRole("dialog", { name: "Permissions" }).getByText("Volume")).toBeVisible();
+  } finally {
+    expect((await page.request.delete(`${path}/${addonInvitationId}`, { headers })).ok()).toBe(true);
+  }
 });
 
 test("admin can deactivate a device and access is denied afterward", async ({ page, context }) => {

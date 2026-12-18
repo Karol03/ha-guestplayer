@@ -79,6 +79,7 @@ def post_invitation(payload: InvitationCreateRequest) -> dict:
                 payload.usage_limit,
                 list(payload.privileges),
                 current,
+                source="addon",
             )
     except (OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "invitation generation failed") from exc

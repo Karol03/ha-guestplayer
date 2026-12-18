@@ -61,6 +61,7 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
         assert "no-store" in response.headers["cache-control"]
         first = response.json()
         details = first["invitation"]
+        assert details["source"] == "dashboard"
         start = datetime.fromisoformat(details["start_at"])
         assert before <= start <= datetime.now(UTC)
         assert datetime.fromisoformat(details["end_at"]) - start == timedelta(minutes=15)
@@ -80,6 +81,7 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
             details["id"]: 2, second["invitation"]["id"]: 1,
         }
         assert all("token" not in row for row in rows)
+        assert {row["source"] for row in rows} == {"dashboard"}
 
 
 def test_fast_generation_rejects_malformed_browser_hostname(tmp_path, monkeypatch) -> None:
@@ -189,11 +191,22 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
         assert response.headers["cache-control"] == "private, no-store"
         body = response.json()
         assert len(body["token"]) == 88
+        assert body["invitation"]["source"] == "addon"
         assert body["invitation"]["privileges"] == sorted(privileges)
         listed = client.get("/api/v1/admin/invitations", headers=_headers())
         assert listed.status_code == 200
         assert "token" not in listed.json()["items"][0]
         assert listed.json()["items"][0]["privileges"] == sorted(privileges)
+        assert listed.json()["items"][0]["source"] == "addon"
+        with core.connect() as db:
+            db.execute(
+                "INSERT INTO invitations(id,token,start_at,end_at,usage_limit,created_at) VALUES(?,?,?,?,?,?)",
+                ("legacy", "legacy-token", start.isoformat(), end.isoformat(), 1, start.isoformat()),
+            )
+        listed = client.get("/api/v1/admin/invitations", headers=_headers()).json()["items"]
+        assert {row["id"]: row["source"] for row in listed} == {
+            "legacy": "unknown", body["invitation"]["id"]: "addon",
+        }
 
         legacy = client.post(
             "/api/v1/admin/invitations",

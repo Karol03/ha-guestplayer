@@ -49,9 +49,11 @@ test("admin configures and persists Auto-cleaning from the footer on a narrow sc
 
     await toggle.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Auto-cleaning" });
-    await expect(dialog.getByText("Save a delay before turning on Auto-cleaning.")).toBeVisible();
-    const delay = dialog.getByLabel("Delete empty invitations after (minutes)");
-    await delay.fill("525600");
+    await expect(dialog.getByText("Save both delays before turning on Auto-cleaning.")).toBeVisible();
+    const addon = dialog.getByLabel("Add-on invitation delay (minutes)");
+    const dashboard = dialog.getByLabel("Dashboard invitation delay (minutes)");
+    await addon.fill("525600");
+    await dashboard.fill("525599");
     await dialog.getByRole("button", { name: "Save Auto-cleaning settings" }).click();
     await expect(dialog.getByRole("status")).toHaveText("Auto-cleaning settings saved.");
     await dialog.getByRole("button", { name: "Close dialog" }).press("Enter");
@@ -67,7 +69,8 @@ test("admin configures and persists Auto-cleaning from the footer on a narrow sc
     await expect(footer.getByText("Auto-cleaning disabled")).toBeVisible();
 
     await properties.press("Enter");
-    await expect(delay).toHaveValue("525600");
+    await expect(addon).toHaveValue("525600");
+    await expect(dashboard).toHaveValue("525599");
   } finally {
     expect((await reset()).ok()).toBe(true);
   }

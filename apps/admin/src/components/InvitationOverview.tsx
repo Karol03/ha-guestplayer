@@ -52,12 +52,15 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
       {data && !error && !loading && groups.length === 0 && <p className="overview-feedback">No invitations are available.</p>}
       <div className="invitation-grid">
         {groups.map(({ invitation, devices }) => {
+          const dashboard = invitation.source === "dashboard";
           const stale = awaitingRefresh?.has(invitation.id);
           const status = stale ? "Awaiting refresh" : invitationStatus(invitation, now);
           const availableAction = !stale && invitationAction(invitation, now);
           const action = availableAction ? `${availableAction}-invitation` as const : null;
           return (
-            <article key={invitation.id} className="invitation-card" aria-label={`Invitation ${invitation.id}`}>
+            <article key={invitation.id}
+              className={`invitation-card${dashboard ? " invitation-card--dashboard" : ""}`}
+              aria-label={`Invitation ${invitation.id}`}>
               <div className="invitation-line">
                 <time dateTime={invitation.start_at} title={formatValidity(invitation.start_at)}>{formatValidity(invitation.start_at, true)}</time>
                 <span aria-hidden="true">&rarr;</span><span className="sr-only">to</span>
@@ -73,7 +76,10 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
                   <AdminIcon name={availableAction === "delete" ? "trash" : "ban"} />
                 </button>}
               </div>
-              <p className="invitation-status"><span className="badge" data-state={status}>{status}</span></p>
+              <p className="invitation-status">
+                <span className="badge" data-state={status}>{status}</span>
+                {dashboard && <span className="invitation-source">Dashboard invitation</span>}
+              </p>
               {devices.length ? <DeviceTiles devices={devices} onDevice={onDevice} disableInactive />
                 : <p className="waiting-state">{partial ? "Device list unavailable" : "Waiting for devices to join"}</p>}
             </article>

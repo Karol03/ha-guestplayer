@@ -52,16 +52,17 @@ def test_age_cleanup_runs_at_startup_and_on_tick(tmp_path, monkeypatch) -> None:
     core.run_migrations()
     with core.connect() as db:
         db.execute(
-            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":1}',
+            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":1,"dashboard_delay_minutes":3}',
             fast_invitation='{"enabled":true,"settings":{"lifetime_minutes":15,"usage_limit":1,
             "privileges":["volume"]}}' WHERE id=1"""
         )
     old = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
     with core.connect() as db:
         manual, _ = create_invitation_row(db)
-        db.execute("UPDATE invitations SET created_at=? WHERE id=?", (old, manual))
+        db.execute("UPDATE invitations SET created_at=?, source='addon' WHERE id=?", (old, manual))
     with core.connect() as db:
         dashboard, _, _ = create_fast_invitation(db)
+        db.execute("UPDATE invitations SET created_at=? WHERE id=?", (old, dashboard["id"]))
 
     def remaining() -> set[str]:
         with core.connect() as db:
@@ -70,7 +71,9 @@ def test_age_cleanup_runs_at_startup_and_on_tick(tmp_path, monkeypatch) -> None:
     with TestClient(admin_app.app):
         assert remaining() == {dashboard["id"]}
         with core.connect() as db:
-            db.execute("UPDATE invitations SET created_at=? WHERE id=?", (old, dashboard["id"]))
+            db.execute("UPDATE invitations SET created_at=? WHERE id=?", (
+                (datetime.now(UTC) - timedelta(minutes=4)).isoformat(), dashboard["id"],
+            ))
         wait_until(lambda: not remaining())
 
 
@@ -83,10 +86,11 @@ def test_age_cleanup_retries_after_failure_and_remains_disabled_after_restart(
     old = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
     with core.connect() as db:
         db.execute(
-            """UPDATE configuration SET auto_cleaning='{"enabled":true,"delay_minutes":1}' WHERE id=1"""
+            """UPDATE configuration SET auto_cleaning=
+            '{"enabled":true,"delay_minutes":1,"dashboard_delay_minutes":3}' WHERE id=1"""
         )
         eligible, _ = create_invitation_row(db)
-        db.execute("UPDATE invitations SET created_at=? WHERE id=?", (old, eligible))
+        db.execute("UPDATE invitations SET created_at=?, source='addon' WHERE id=?", (old, eligible))
 
     original = admin_app.clean_empty_invitations
     attempts = 0
@@ -109,10 +113,10 @@ def test_age_cleanup_retries_after_failure_and_remains_disabled_after_restart(
         with core.connect() as db:
             return db.execute("SELECT 1 FROM invitations WHERE id=?", (invitation_id,)).fetchone() is not None
 
-    disabled = {"enabled": False, "delay_minutes": 1}
+    disabled = {"enabled": False, "delay_minutes": 1, "dashboard_delay_minutes": 3}
     with TestClient(admin_app.app) as client:
         assert client.get(path, headers=headers).json()["configuration"]["auto_cleaning"] == {
-            "enabled": True, "delay_minutes": 1,
+            **disabled, "enabled": True,
         }
         wait_until(lambda: attempts >= 2 and not exists(eligible))
         assert "Age-based invitation cleanup failed" in caplog.text
@@ -120,7 +124,7 @@ def test_age_cleanup_retries_after_failure_and_remains_disabled_after_restart(
         with core.connect() as db:
             retained, _ = create_invitation_row(db)
             expiring, _ = create_invitation_row(db, end_offset=-1)
-            db.execute("UPDATE invitations SET created_at=? WHERE id=?", (old, retained))
+            db.execute("UPDATE invitations SET created_at=?, source='addon' WHERE id=?", (old, retained))
     before_restart = attempts
     with TestClient(admin_app.app) as client:
         assert client.get(path, headers=headers).json()["configuration"]["auto_cleaning"] == disabled

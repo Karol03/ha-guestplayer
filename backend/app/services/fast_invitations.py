@@ -57,6 +57,6 @@ def create_fast_invitation(db: sqlite3.Connection) -> tuple[dict, str, str]:
     settings = preset.settings
     invitation, token = create_invitation(
         db, current, current + timedelta(minutes=settings.lifetime_minutes),
-        settings.usage_limit, settings.privileges, current,
+        settings.usage_limit, settings.privileges, current, source="dashboard",
     )
     return invitation, token, public_url

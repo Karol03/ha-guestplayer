@@ -26,6 +26,7 @@ Privilege = Literal[
     "queue_clear",
 ]
 PRIVILEGES = get_args(Privilege)
+InvitationCreationSource = Literal["addon", "dashboard"]
 
 
 def invitation_public_url() -> str:
@@ -102,11 +103,12 @@ def deactivate_device(db, device_id: str) -> dict[str, str]:
 def list_invitations(db, current: datetime) -> list[dict[str, Any]]:
     rows = db.execute(
         "SELECT id, start_at, end_at, usage_count, usage_limit, active, "
-        "deactivated_at, created_at FROM invitations ORDER BY created_at DESC, id"
+        "deactivated_at, created_at, source FROM invitations ORDER BY created_at DESC, id"
     ).fetchall()
     return [
         {
             "id": row["id"],
+            "source": row["source"],
             "status": _effective_status(row, current),
             "start_at": row["start_at"],
             "end_at": row["end_at"],
@@ -161,7 +163,8 @@ def _delete_invitations(db, condition: str, params: tuple[str, ...]) -> int:
 
 
 def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int,
-                      privileges: list[str], current: datetime) -> tuple[dict[str, Any], str]:
+                      privileges: list[str], current: datetime, *,
+                      source: InvitationCreationSource) -> tuple[dict[str, Any], str]:
     start = max(_utc(start_at), current)
     end = _utc(end_at)
     if end <= start:
@@ -183,9 +186,9 @@ def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int
     created_at = current.isoformat()
     db.execute(
         "INSERT INTO invitations(id, token, start_at, end_at, usage_count, usage_limit, "
-        "active, deactivated_at, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        "active, deactivated_at, created_at, source) VALUES(?,?,?,?,?,?,?,?,?,?)",
         # Only the hash is stored: the raw token is shown to the administrator once.
-        (invitation_id, hash_token(token), _iso(start), _iso(end), 0, usage_limit, 1, None, created_at),
+        (invitation_id, hash_token(token), _iso(start), _iso(end), 0, usage_limit, 1, None, created_at, source),
     )
     db.executemany(
         "INSERT INTO invitation_privileges(invitation_id, privilege) VALUES(?, ?)",
@@ -193,6 +196,7 @@ def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int
     )
     invitation = {
         "id": invitation_id,
+        "source": source,
         "status": _effective_status(
             {
                 "start_at": _iso(start),

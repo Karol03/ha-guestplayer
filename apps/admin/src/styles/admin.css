@@ -86,6 +86,8 @@ body {
   border-radius: 16px;
   background: var(--panel);
 }
+.invitation-grid > .invitation-card { background: light-dark(#f7f9fa, #1c2227); }
+.invitation-grid > .invitation-card--dashboard { background: light-dark(#fff, #252c32); }
 .invitation-line {
   display: flex;
   align-items: center;
@@ -97,7 +99,8 @@ body {
 }
 .invitation-line .icon-button { min-height: 30px; padding: 3px 6px; }
 .invitation-usage { margin-left: auto; white-space: nowrap; }
-.admin .invitation-status { margin-bottom: 8px; }
+.admin .invitation-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; }
+.invitation-source { color: var(--muted); font-size: 12px; }
 .badge {
   display: inline-flex;
   align-items: center;
