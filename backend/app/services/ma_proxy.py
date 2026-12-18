@@ -46,6 +46,10 @@ MAX_PENDING_QUEUE_ITEMS = 100
 MAX_ITEMS_PER_ADD = 20
 MAX_PENDING_DEVICE_ITEMS = 40
 SEARCH_LIMIT = 10
+_ARTWORK_SOURCES = {
+    "spotify": "spotify", "ytmusic": "youtube", "apple_music": "apple_music",
+    "tidal": "tidal", "filesystem_local": "local_library",
+}
 # Per device: Music Assistant searches hit external providers, so they are limited harder.
 SEARCHES_PER_MINUTE = 20
 ACTIONS_PER_MINUTE = 60
@@ -168,6 +172,31 @@ def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
     if action == "move_item":
         return {"queue_item_id": text("queue_item_id"), "new_position": int(number("new_position", 0, MAX_QUEUE_INDEX))}
     return {}
+
+
+def _artwork_source(item: dict[str, Any]) -> str | None:
+    provider = item.get("provider")
+    if provider is not None and not isinstance(provider, str):
+        return None
+    if isinstance(provider, str) and provider in _ARTWORK_SOURCES:
+        return _ARTWORK_SOURCES[provider]
+
+    mappings = item.get("provider_mappings")
+    if not isinstance(mappings, list):
+        return None
+    # A library record can refer to streaming media, not just local files.
+    by_instance = bool(provider and provider != "library")
+    domains = set()
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            continue
+        domain, instance = mapping.get("provider_domain"), mapping.get("provider_instance")
+        if (isinstance(domain, str) and domain and isinstance(instance, str) and instance
+                and (not by_instance or instance == provider)):
+            domains.add(domain)
+    if len(domains) == 1:
+        return _ARTWORK_SOURCES.get(domains.pop())
+    return None
 
 
 def _artist(item: dict[str, Any]) -> str | None:
@@ -540,6 +569,8 @@ class MusicAssistantProxy:
                         artwork = thumbnail_id(item.get("album"))
                     if artwork and self._artwork_offers.remember(device["device_id"], result_id, artwork):
                         projected["has_artwork"] = True
+                        if source := _artwork_source(item):
+                            projected["artwork_source"] = source
                 found[key].append(projected)
         self._remember_offers(device["device_id"], offers)
         return found

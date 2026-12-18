@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMessages } from "../localization/LocaleProvider";
 import { searchArtworkUrl, searchMusic } from "../services/playerApi";
-import type { SearchResults } from "../services/playerApi";
+import type { ArtworkSource, SearchResults } from "../services/playerApi";
 import { PlayerIcon } from "./PlayerIcon";
 import { SongList } from "./SongList";
 
@@ -19,20 +19,34 @@ const categories = [
 type Category = typeof categories[number]["key"];
 type SearchState = { status: "idle" | "loading" | "error" } | { status: "done"; results: SearchResults };
 
-function SearchArtwork({ src }: { src?: string }) {
+const artworkColors: Record<ArtworkSource, string> = {
+  spotify: "#246B42",
+  youtube: "#921F22",
+  apple_music: "#B85459",
+  tidal: "#242424",
+  local_library: "#435D78",
+};
+
+function SearchArtwork({ src, source }: { src?: string; source?: ArtworkSource }) {
   const [state, setState] = useState<"pending" | "loaded" | "failed">("pending");
-  return <div className="search-artwork" aria-hidden="true">
-    {state !== "loaded" && <svg viewBox="0 0 32 32" focusable="false">
-      <circle cx="16" cy="16" r="15" />
-      <circle cx="16" cy="16" r="11" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
-      <circle cx="16" cy="16" r="8" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
-      <circle cx="16" cy="16" r="5" fill="var(--red)" />
-      <circle cx="16" cy="16" r="1.5" fill="var(--cream)" />
+  const color = source && Object.hasOwn(artworkColors, source) ? artworkColors[source] : "#8C8171";
+  return <div className="search-artwork-slot" aria-hidden="true">
+    {state === "loaded" && <svg className="search-artwork-stain" viewBox="0 0 100 100" focusable="false">
+      <path fill={color} d="M5 38C1 30 1 17 13 13C24 9 30 19 39 15C49 11 56 1 67 4C79 7 76 17 86 23C99 31 98 43 90 53C81 66 99 72 91 84C83 96 65 88 55 94C43 101 34 90 25 86C16 82 5 87 4 75C3 63 13 55 5 38Z" />
     </svg>}
-    {src && state !== "failed" && <img
-      src={src} alt="" hidden={state !== "loaded"}
-      onLoad={() => setState("loaded")} onError={() => setState("failed")}
-    />}
+    <div className="search-artwork">
+      {state !== "loaded" && <svg viewBox="0 0 32 32" focusable="false">
+        <circle cx="16" cy="16" r="15" />
+        <circle cx="16" cy="16" r="11" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
+        <circle cx="16" cy="16" r="8" fill="none" stroke="var(--cream)" strokeOpacity=".35" />
+        <circle cx="16" cy="16" r="5" fill="var(--red)" />
+        <circle cx="16" cy="16" r="1.5" fill="var(--cream)" />
+      </svg>}
+      {src && state !== "failed" && <img
+        src={src} alt="" hidden={state !== "loaded"}
+        onLoad={() => setState("loaded")} onError={() => setState("failed")}
+      />}
+    </div>
   </div>;
 }
 
@@ -123,7 +137,10 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
         {category === key && (results[bucket].length === 0
           ? <p role="status" className="notice">{hasMatches ? text[empty] : text.noResults}</p>
           : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song search-result" key={item.result_id}>
-            <SearchArtwork src={item.has_artwork ? searchArtworkUrl(item.result_id) : undefined} />
+            <SearchArtwork
+              src={item.has_artwork ? searchArtworkUrl(item.result_id) : undefined}
+              source={item.artwork_source}
+            />
             <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>
             {canAdd && item.can_queue && <div className="song-actions">
               <button className="add" aria-label={text.add} disabled={disabled} onClick={() => onAction("add_to_queue", { result_id: item.result_id, mode: "end" })}><PlayerIcon name="add" /></button>

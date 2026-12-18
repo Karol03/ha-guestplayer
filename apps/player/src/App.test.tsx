@@ -400,8 +400,8 @@ test("associates decorative artwork with the active result and drops it when the
   const base = fetchMock.getMockImplementation()!;
   const withArtwork = {
     tracks: [
-      ...mixedResults.tracks.map(item => ({ ...item, has_artwork: true })),
-      { ...mixedResults.tracks[0], result_id: "duplicate-title", has_artwork: true },
+      ...mixedResults.tracks.map(item => ({ ...item, has_artwork: true, artwork_source: "spotify" })),
+      { ...mixedResults.tracks[0], result_id: "duplicate-title", has_artwork: true, artwork_source: "youtube" },
     ],
     artists: mixedResults.artists.map(item => ({ ...item, has_artwork: true })),
     playlists: mixedResults.playlists.map(item => ({ ...item, has_artwork: true })),
@@ -432,16 +432,30 @@ test("associates decorative artwork with the active result and drops it when the
   submit("artwork");
   await screen.findByRole("tabpanel", { name: "Songs" });
   expectSources(["track-result", "duplicate-title"]);
+  const stains = () => Array.from(container.querySelectorAll(".search-artwork-stain"));
+  const stainColors = () => stains().map(stain => stain.querySelector("path")?.getAttribute("fill"));
+  expect(stains()).toHaveLength(0);
+  images().forEach(image => fireEvent.load(image));
+  expect(stainColors()).toEqual(["#246B42", "#921F22"]);
+  for (const stain of stains()) {
+    expect(stain.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(stain).toHaveAttribute("focusable", "false");
+  }
   fireEvent.click(screen.getByRole("tab", { name: "Artists" }));
   expectSources(["artist-result"]);
+  expect(stains()).toHaveLength(0);
+  fireEvent.load(images()[0]);
+  expect(stainColors()).toEqual(["#8C8171"]);
   fireEvent.click(screen.getByRole("tab", { name: "Playlists" }));
   expectSources(["playlist-result"]);
+  expect(stains()).toHaveLength(0);
 
   const previous = images()[0];
   submit("replacement");
   await screen.findByText("Guest Mix");
   fireEvent.load(previous);
   expectSources([]);
+  expect(stains()).toHaveLength(0);
   fireEvent.change(input, { target: { value: "" } });
   expect(container.querySelector(".search-artwork")).not.toBeInTheDocument();
 });
@@ -454,7 +468,7 @@ test("keeps the vinyl placeholder during loading and on failure without blocking
   fetchMock.mockImplementation(async (url, init) => {
     if (url.endsWith("q=artwork")) return Response.json({
       ...emptyResults, tracks: [
-        { ...mixedResults.tracks[0], has_artwork: true },
+        { ...mixedResults.tracks[0], has_artwork: true, artwork_source: "constructor" },
         { ...mixedResults.tracks[0], result_id: "missing", title: "Missing Artwork" },
       ],
     });
@@ -476,6 +490,7 @@ test("keeps the vinyl placeholder during loading and on failure without blocking
   expect(image).not.toBeVisible();
   expect(vinyl(available)).toBeVisible();
   expect(vinyl(missing)).toBeVisible();
+  expect(container.querySelector(".search-artwork-stain")).not.toBeInTheDocument();
   expect(missing.querySelector("img")).not.toBeInTheDocument();
   fireEvent.click(within(available).getByRole("button", { name: "Add" }));
   await waitFor(() => expect(actions(fetchMock)).toEqual([
@@ -484,6 +499,7 @@ test("keeps the vinyl placeholder during loading and on failure without blocking
   fireEvent.error(image);
   expect(image).not.toBeInTheDocument();
   expect(vinyl(available)).toBeVisible();
+  expect(container.querySelector(".search-artwork-stain")).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
   submit("empty");
@@ -497,6 +513,7 @@ test("keeps the vinyl placeholder during loading and on failure without blocking
   fireEvent.load(newImage);
   expect(newImage).toBeVisible();
   expect(vinyl(newRow)).not.toBeInTheDocument();
+  expect(newRow.querySelector(".search-artwork-stain path")).toHaveAttribute("fill", "#8C8171");
   for (const name of ["Queue", "Now playing"]) {
     expect(screen.getByRole("region", { name, exact: true }).querySelector(".search-artwork")).not.toBeInTheDocument();
   }

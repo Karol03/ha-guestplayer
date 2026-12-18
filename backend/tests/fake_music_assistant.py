@@ -29,6 +29,39 @@ def _artwork_metadata(proxy_id: str) -> dict:
     return {"images": [{"type": "thumb", "proxy_id": proxy_id, "path": "/private/artwork"}]}
 
 
+def _provider_artwork_results() -> dict:
+    spotify = {"provider_instance": "private-spotify-instance", "provider_domain": "spotify"}
+    youtube = {"provider_instance": "private-video-instance", "provider_domain": "ytmusic"}
+    podcast = {"provider_instance": "private-other-instance", "provider_domain": "podcast"}
+    available = {"metadata": _artwork_metadata("red-art")}
+    available["metadata"]["images"][0]["provider"] = "tidal"
+
+    return {
+        "tracks": [
+            {"name": "Shared Provider Title", "uri": ARTWORK_TRACK_URI, **available,
+             "provider": "spotify", "provider_mappings": [youtube]},
+            {"name": "Shared Provider Title", **available, "provider": "private-video-instance",
+             "provider_mappings": [spotify, youtube]},
+            {"name": "Saved Streaming", **available, "provider": "library", "provider_mappings": [
+                spotify, {**spotify, "provider_instance": "second-spotify-instance"}, None,
+            ]},
+            {"name": "Local Files", **available, "provider": "library",
+             "provider_mappings": [{"provider_instance": "files", "provider_domain": "filesystem_local"}]},
+            {"name": "Ambiguous Provider", **available, "provider": "library",
+             "provider_mappings": [spotify, podcast]},
+            {"name": "Unsupported Provider", **available, "provider": "private-other-instance",
+             "provider_mappings": [spotify, podcast]},
+            {"name": "Malformed Provider", **available, "provider_mappings": [{}, {"provider_domain": []}]},
+            {"name": "Unmatched Provider", **available, "provider": "private-video-instance-extra",
+             "provider_mappings": [youtube]},
+            {"name": "Missing Artwork", "provider": "tidal"},
+        ],
+        "artists": [{"name": "Apple Artist", "provider": "apple_music", **available}],
+        "playlists": [{"name": "Tidal Playlist", "provider": "tidal", **available}],
+        "albums": [{"name": "Album", "provider": "spotify", **available}],
+    }
+
+
 class FakeMusicAssistant:
     """In-process MA WebSocket server running on its own loop thread."""
 
@@ -90,6 +123,8 @@ class FakeMusicAssistant:
             query = args["search_query"]
             if query == "search failure":
                 return {"message_id": mid, "error_code": 1, "details": "upstream search rejected"}
+            if query == "provider artwork":
+                return {"message_id": mid, "result": _provider_artwork_results()}
             artist = {"uri": "library://artist/2", "name": "Shared Name"}
             album = {"uri": "library://album/3", "name": "Standalone Album"}
             categorized = {

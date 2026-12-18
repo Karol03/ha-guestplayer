@@ -70,6 +70,33 @@ def test_search_offers_artwork_only_to_searching_device(fake_ma, issue_access) -
         assert len(fake_ma.artwork_requests) == 4
 
 
+def test_search_projects_only_the_result_artwork_source(fake_ma, issue_access) -> None:
+    headers = issue_access(["search"])[0]
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        response = client.get("/api/v1/player/search", params={"q": "provider artwork"}, headers=headers)
+        assert response.status_code == 200
+        found = response.json()
+        tracks = found["tracks"]
+        assert [item.get("artwork_source") for item in tracks] == [
+            "spotify", "youtube", "spotify", "local_library", None, None, None, None, None,
+        ]
+        assert tracks[0]["title"] == tracks[1]["title"]
+        assert tracks[0]["can_queue"] and not tracks[1]["can_queue"]
+        assert found["artists"][0]["artwork_source"] == "apple_music"
+        assert found["playlists"][0]["artwork_source"] == "tidal"
+        for item in (*tracks[4:], *found["albums"]):
+            assert "artwork_source" not in item
+        assert all(item.get("has_artwork") is True for item in tracks[:8])
+        assert "has_artwork" not in tracks[8]
+        assert "has_artwork" not in found["albums"][0]
+        for item in tracks + found["artists"] + found["playlists"] + found["albums"]:
+            assert item.keys() <= {"result_id", "title", "artist", "can_queue", "has_artwork", "artwork_source"}
+        assert not fake_ma.artwork_requests
+        artwork = client.get(f"/api/v1/player/search-artwork/{tracks[0]['result_id']}", headers=headers)
+        assert artwork.status_code == 200 and artwork.content == RED_ART
+
+
 def test_search_artwork_rejects_unavailable_upstream_responses(fake_ma, issue_access) -> None:
     headers = issue_access(["search"])[0]
     with TestClient(app) as client:
