@@ -25,7 +25,7 @@ test("groups every device by invitation and displays recorded usage and local st
       ],
       devices: [
         ...Array.from({ length: 17 }, (_, i) => ({ ...device, id: `device-${i}`, key: `key-${i}`, active: i !== 0 })),
-        { ...device, id: "unmatched", invitation_id: "gone", name: "Legacy device", device_summary: null },
+        { ...device, id: "unmatched", invitation_id: "gone", name: "Legacy device", device_summary: null, active: false },
       ],
     }}
     loading={false} error="" onRetry={vi.fn()} onPermissions={vi.fn()} onInvitationAction={vi.fn()} onDevice={onDevice} now={now}
@@ -36,11 +36,14 @@ test("groups every device by invitation and displays recorded usage and local st
   expect(tiles).toHaveLength(17);
   expect(tiles[0].children).toHaveLength(3);
   expect(tiles[0].querySelector("svg")).toBeVisible();
+  expect(tiles[0]).toBeDisabled();
   fireEvent.click(tiles[0]);
-  expect(onDevice).toHaveBeenCalledWith("device-0");
+  expect(onDevice).not.toHaveBeenCalled();
+  fireEvent.click(tiles[1]);
+  expect(onDevice).toHaveBeenCalledWith("device-1");
   expect(within(screen.getByRole("article", { name: "Invitation future" })).getByText("Scheduled")).toBeVisible();
   expect(within(screen.getByRole("article", { name: "Invitation past" })).getByText("Expired")).toBeVisible();
-  expect(within(screen.getByRole("region", { name: "Devices without a matching invitation" })).getByRole("button", { name: /Legacy device/ })).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "Devices without a matching invitation" })).getByRole("button", { name: /Legacy device/ })).toBeEnabled();
 });
 
 test("keeps failed overview reads distinct from an empty overview and offers retry", () => {

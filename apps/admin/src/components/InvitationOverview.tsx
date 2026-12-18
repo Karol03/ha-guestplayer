@@ -5,11 +5,16 @@ import { AdminIcon } from "./AdminDialog";
 import { actionLabels, DeviceSummary, type AdminAction } from "./AdminItemDetails";
 import { formatValidity, groupInvitations, invitationAction, invitationStatus } from "./invitationOverviewModel";
 
-function DeviceTiles({ devices, onDevice }: { devices: AdminDevice[]; onDevice: (id: string) => void }) {
+function DeviceTiles({ devices, onDevice, disableInactive = false }: {
+  devices: AdminDevice[];
+  onDevice: (id: string) => void;
+  disableInactive?: boolean;
+}) {
   return (
     <div className="device-grid">
       {devices.map((device) => (
-        <button type="button" className="device-tile" key={device.id} onClick={() => onDevice(device.id)}>
+        <button type="button" className="device-tile" key={device.id} disabled={disableInactive && !device.active}
+          onClick={() => onDevice(device.id)}>
           <DeviceSummary device={device} />
         </button>
       ))}
@@ -69,7 +74,7 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
                 </button>}
               </div>
               <p className="invitation-status"><span className="badge" data-state={status}>{status}</span></p>
-              {devices.length ? <DeviceTiles devices={devices} onDevice={onDevice} />
+              {devices.length ? <DeviceTiles devices={devices} onDevice={onDevice} disableInactive />
                 : <p className="waiting-state">{partial ? "Device list unavailable" : "Waiting for devices to join"}</p>}
             </article>
           );

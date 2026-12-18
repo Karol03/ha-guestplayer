@@ -50,14 +50,23 @@ test("admin can deactivate a device and access is denied afterward", async ({ pa
   });
   expect((await session()).status()).toBe(200);
   const tile = page.getByRole("button", { name: /^E2E Active Device / });
+  const inactive = page.getByRole("button", { name: /^E2E Inactive Device / });
+  await expect(inactive).toBeVisible();
+  await expect(inactive).toBeDisabled();
   await tile.click();
   const deactivate = page.getByRole("dialog").getByRole("button", { name: "Deactivate device" });
   await deactivate.click();
   await deactivate.click();
   await expect(page.getByText("Device deactivated.")).toBeVisible();
-  await tile.click();
-  await expect(page.getByRole("dialog", { name: "Device details" })).toBeVisible();
-  await expect(deactivate).toHaveCount(0);
+  await expect(tile).toBeVisible();
+  await expect(tile).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "GuestPlayer Admin" })).toBeFocused();
+  await tile.focus();
+  await expect(tile).not.toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await tile.click({ force: true });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   expect((await session()).status()).toBe(401);
 });
@@ -122,10 +131,7 @@ test('devices with the same reported model remain separately manageable', async 
   await deactivate.click();
   await expect(page.getByText("Device deactivated.")).toBeVisible();
   await expect(tiles).toHaveCount(2);
-  await tiles.first().click();
-  await expect(details).toBeVisible();
-  await expect(deactivate).toHaveCount(0);
-  await details.getByRole("button", { name: "Close dialog" }).click();
+  await expect(tiles.first()).toBeDisabled();
   await tiles.nth(1).click();
   await expect(deactivate).toBeEnabled();
   await expect(card.getByText("2 / 2")).toBeVisible();
@@ -154,6 +160,8 @@ test("admin can deactivate and delete a used invitation and directly delete a fu
   const session = () => request.get("/api/v1/session", { headers: { Cookie: `gp_access=${"B".repeat(85)}Q` } });
   expect((await session()).status()).toBe(200);
   await active.getByRole("button", { name: "Delete invitation: e2e-delete" }).click();
+  await expect(dialog).not.toContainText("e2e-delete");
+  await expect(dialog).toContainText("Permanently delete this invitation");
   await remove.click();
   await expect(active).toHaveCount(0);
   await expect(page.getByRole("button", { name: /E2E Deletion Device/ })).toHaveCount(0);
@@ -163,6 +171,48 @@ test("admin can deactivate and delete a used invitation and directly delete a fu
   await remove.click();
   await expect(exhausted).toHaveCount(0);
 });
+
+for (const width of [320, 1280]) {
+  test(`invitation shows three rows of two devices without internal scrolling at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    const now = new Date();
+    const invitations = [6, 7].map((count) => ({
+      id: `layout-${count}`, status: "active", usage_count: count, usage_limit: 8, privileges: ["volume"],
+      start_at: new Date(now.getTime() - 3_600_000).toISOString(),
+      end_at: new Date(now.getTime() + 3_600_000).toISOString(), created_at: now.toISOString(),
+    }));
+    await page.route("**/api/v1/admin/invitations", (route) => route.fulfill({ json: { items: invitations } }));
+    await page.route("**/api/v1/admin/devices", (route) => route.fulfill({
+      json: {
+        items: invitations.flatMap((invitation) => Array.from({ length: invitation.usage_count }, (_, i) => ({
+          id: `${invitation.id}-${i}`, invitation_id: invitation.id, active: true, created_at: now.toISOString(),
+          name: `Device ${i + 1} ${i === 0 ? "with a long reported model and operating system name" : "Guest phone"}`,
+        }))),
+      },
+    }));
+    await page.goto(`${ADMIN_URL}/admin/`);
+    const card = page.getByRole("article", { name: "Invitation layout-6" });
+    const grid = card.locator(".device-grid");
+    const tiles = grid.getByRole("button");
+    await expect(tiles).toHaveCount(6);
+    const positions = await tiles.evaluateAll((elements) => elements.map((element) => {
+      const { x, y } = element.getBoundingClientRect();
+      return { x, y };
+    }));
+    const [left, right] = positions;
+    expect(right.x).toBeGreaterThan(left.x);
+    expect(positions.map(({ x }) => x)).toEqual([left.x, right.x, left.x, right.x, left.x, right.x]);
+    for (let i = 0; i < positions.length; i += 2) {
+      expect(positions[i].y).toBe(positions[i + 1].y);
+      if (i > 0) expect(positions[i].y).toBeGreaterThan(positions[i - 2].y);
+    }
+    expect(await grid.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const seventh = page.getByRole("article", { name: "Invitation layout-7" }).getByRole("button", { name: /^Device 7 / });
+    await seventh.click();
+    await expect(page.getByRole("dialog", { name: "Device details" })).toContainText("Device 7");
+  });
+}
 
 test("admin rejects invalid invitation date and usage boundaries", async ({ page }) => {
   await page.goto(`${ADMIN_URL}/admin/`);

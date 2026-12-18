@@ -75,7 +75,7 @@ body {
 .overview-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .invitation-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
   align-items: stretch;
   gap: 15px;
 }
@@ -112,15 +112,12 @@ body {
 .badge[data-state="Unavailable"] { color: var(--danger); }
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
   gap: 7px;
   min-height: 132px;
-  max-height: 190px;
-  overflow: auto;
   padding: 10px 4px 4px;
   border-top: 1px solid var(--line);
-  scrollbar-width: thin;
 }
 .device-tile, .device-summary {
   display: flex;
@@ -141,7 +138,8 @@ body {
   font-size: 11px;
   line-height: 1.15;
 }
-.device-tile:hover { border-color: var(--accent); background: var(--accent-bg); }
+.device-tile:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-bg); }
+.device-tile:disabled { color: var(--muted); }
 .device-tile svg, .device-summary svg, .device-joined { color: var(--muted); }
 .device-joined { font-variant-numeric: tabular-nums; }
 .waiting-state {
@@ -154,7 +152,13 @@ body {
   text-align: center;
 }
 .unmatched-devices { margin-top: 15px; }
-.unmatched-devices .device-grid { min-height: 0; }
+.unmatched-devices .device-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
+  min-height: 0;
+  max-height: 190px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
 .unmatched-devices h3 { margin-bottom: 8px; font-size: 14px; }
 .new-invitation {
   display: flex;
@@ -250,5 +254,5 @@ body {
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 @media (max-width: 370px) {
-  .device-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .unmatched-devices .device-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

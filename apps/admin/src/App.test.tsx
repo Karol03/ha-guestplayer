@@ -51,6 +51,7 @@ test("keeps invitation deactivation distinct from deletion and refresh errors di
   expect(screen.queryByRole("button", { name: "Deactivate invitation: invitation-1" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Delete invitation: invitation-1" }));
   expect(dialog().getByText(/Permanently delete this invitation/)).toBeVisible();
+  expect(dialog().queryByText(/invitation-1/)).not.toBeInTheDocument();
   fireEvent.click(dialog().getByRole("button", { name: "Delete invitation" }));
   expect(await screen.findByText("Invitation deleted.")).toBeVisible();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the overview");
@@ -91,7 +92,7 @@ test("a rejected invitation deletion leaves the invitation and its devices uncha
   expect(screen.queryByText("Invitation deleted.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
   expect(within(card).getByText("Full")).toBeVisible();
-  expect(within(card).getByRole("button", { name: /^Guest phone/ })).toBeVisible();
+  expect(within(card).getByRole("button", { name: /^Guest phone/ })).toBeEnabled();
 });
 
 test("shows only permissions in the permissions dialog, including the empty state", async () => {
