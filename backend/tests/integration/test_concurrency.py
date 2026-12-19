@@ -22,8 +22,10 @@ def test_concurrent_redemptions_never_exceed_usage_limit(make_invitation) -> Non
     invitation_id, token = make_invitation(usage_limit=1)
     with TestClient(app, base_url="https://testserver") as client:
         def redeem(_):
-            return client.post("/invitation", json={"token": token},
-                               headers={"Origin": "https://testserver"}).status_code
+            request = client.build_request("POST", "/invitation", json={"token": token},
+                                           headers={"Origin": "https://testserver"})
+            request.headers.pop("cookie", None)
+            return client.send(request).status_code
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             statuses = list(pool.map(redeem, range(8)))
@@ -31,6 +33,30 @@ def test_concurrent_redemptions_never_exceed_usage_limit(make_invitation) -> Non
     with connect() as db:
         assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (invitation_id,)).fetchone()[0] == 1
+
+
+def test_marker_exhaustion_is_atomic_and_only_removal_releases_slot(make_invitation) -> None:
+    invitation_id, token = make_invitation(usage_limit=3)
+    with connect() as db:
+        db.executemany(
+            "INSERT INTO devices(id,name,key,active,created_at,token_hash,marker_slot) "
+            "VALUES(?1,?1,?1,0,'now',?1,?2)", [(f"d{i}", i) for i in range(511)],
+        )
+
+    def redeem(_):
+        with connect() as db:
+            return redeem_invitation(db, token, DeviceSummary())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(result is not None for result in pool.map(redeem, range(2))) == 1
+    with connect() as db:
+        assert db.execute("SELECT COUNT(DISTINCT marker_slot) FROM devices").fetchone()[0] == 512
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
+        db.execute("DELETE FROM devices WHERE id='d0'")
+    assert redeem(None) is not None
+    with connect() as db:
+        assert db.execute("SELECT marker_slot FROM devices WHERE invitation_id=? AND marker_slot=0",
+                          (invitation_id,)).fetchone()[0] == 0
 
 
 def test_fast_generation_observes_overlapping_preset_disable(tmp_path, monkeypatch) -> None:

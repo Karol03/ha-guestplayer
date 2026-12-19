@@ -23,6 +23,12 @@ The admin overview groups each device under the invitation it used. Select **New
 set the validity window, usage limit, and permissions. After generation, copy the link or token
 from the result, or share the QR code. Existing invitation cards do not reveal their link or token.
 
+Manual and dashboard invitations allow 1–32 device registrations. An installation can retain up
+to 16 invitation groups. All retained invitations count, even if inactive or empty. Permanently
+removing an invitation frees its group slot; deactivation alone does not free it if the record remains.
+Upgrades do not remove existing groups above the cap, but new invitations cannot be created until
+fewer than 16 groups remain.
+
 To place a manual invitation on another dashboard, choose **Download QR code** and use the PNG
 in a Home Assistant picture card. Display the entire image, including its white border, and scan
 it once to check that it opens the guest-facing address. The image always points to the same
@@ -34,6 +40,19 @@ If a model was not reported, the model says **Unknown**; older devices keep thei
 **Joined** shows the first use of the invitation in your browser's local time (`HH:MM dd-mm-yyyy`).
 Reopening the same registered session does not change this time. Use **Key** to distinguish devices
 with identical names. Deactivating one device does not free an invitation use.
+
+Each retained device access token has a unique color-and-sign mark across the installation. The
+overview shows the mark without exposing the token. Inactive and unmatched token records still
+reserve their marks. When all 512 marks are assigned, new devices cannot join until a token record
+is permanently removed. Before upgrading an installation with more than 512 retained tokens,
+back it up and use supported invitation removal or cleanup on the previous release to reduce the
+count. If the upgrade stops at this check, return to the previous release using the unchanged data
+or restore the pre-upgrade backup before cleanup. GuestPlayer does not delete records to upgrade.
+
+Visible guest queue entries can show the same mark for additions GuestPlayer matches to a device.
+Unknown or ambiguous entries stay unmarked. Simultaneous identical additions from other clients
+can be indistinguishable, and marks for existing queue entries are not reconstructed after a
+restart. Queue marks are a visual cue, not an audit trail.
 
 Open an invitation's details with its ellipsis button. **Deactivate invitation** stops new joins;
 devices that already joined retain access until expiry or revocation. An unused invitation is

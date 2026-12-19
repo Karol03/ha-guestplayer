@@ -27,7 +27,8 @@ MIGRATIONS = ("0001_initial_schema", "0002_indexes", "0003_admin_invitations",
               "0004_device_access_tokens", "0005_queue_privileges", "0006_ma_status",
               "0007_hash_invitation_tokens", "0008_remove_file_music_source",
               "0009_granular_privileges", "0010_device_summary", "0011_admin_ids_json",
-              "0012_fast_invitation_preset", "0013_auto_cleaning", "0014_invitation_source_cleanup")
+              "0012_fast_invitation_preset", "0013_auto_cleaning", "0014_invitation_source_cleanup",
+              "0015_invitation_limits_token_markers")
 
 
 def now() -> str:
@@ -50,29 +51,54 @@ def run_migrations() -> None:
     Only one process may run this: start.sh calls it once before either application starts.
     The applications themselves only wait for the schema (wait_for_schema)."""
     with connect() as db:
+        version = _schema_version(db)
+        migrations = [
+            (revision, importlib.import_module(f"backend.migrations.versions.{module_name}"))
+            for revision, module_name in enumerate(MIGRATIONS, start=1) if revision > version
+        ]
+        for _, migration in migrations:
+            if preflight := getattr(migration, "preflight", None):
+                preflight(db)
         db.execute(
             "CREATE TABLE IF NOT EXISTS schema_version "
             "(id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)"
         )
-        current = db.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
-        version = current["version"] if current else 0
-        for revision, module_name in enumerate(MIGRATIONS, start=1):
-            if version >= revision:
-                continue
-            migration = importlib.import_module(f"backend.migrations.versions.{module_name}")
-            migration.upgrade(db)
-            db.execute(
-                "INSERT INTO schema_version(id, version) VALUES(1, ?) "
-                "ON CONFLICT(id) DO UPDATE SET version=excluded.version",
-                (revision,),
-            )
+        for revision, migration in migrations:
+            rebuild = getattr(migration, "rebuilds_foreign_key_parent", False)
+            if rebuild:
+                # SQLite only changes foreign-key enforcement outside a transaction.
+                db.commit()
+                db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                previous_orphans = set()
+                if rebuild:
+                    db.execute("BEGIN IMMEDIATE")
+                    previous_orphans = {tuple(row) for row in db.execute("PRAGMA foreign_key_check")}
+                migration.upgrade(db)
+                if rebuild and {tuple(row) for row in db.execute("PRAGMA foreign_key_check")} - previous_orphans:
+                    raise sqlite3.IntegrityError("database migration introduced invalid foreign keys")
+                db.execute(
+                    "INSERT INTO schema_version(id, version) VALUES(1, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET version=excluded.version",
+                    (revision,),
+                )
+                if rebuild:
+                    db.commit()
+            finally:
+                if rebuild:
+                    db.rollback()
+                    db.execute("PRAGMA foreign_keys=ON")
 
 
 def schema_version() -> int:
     with connect() as db:
-        exists = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'").fetchone()
-        row = db.execute("SELECT version FROM schema_version WHERE id=1").fetchone() if exists else None
+        return _schema_version(db)
+
+
+def _schema_version(db: sqlite3.Connection) -> int:
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'").fetchone()
+    row = db.execute("SELECT version FROM schema_version WHERE id=1").fetchone() if exists else None
     return row["version"] if row else 0
 
 

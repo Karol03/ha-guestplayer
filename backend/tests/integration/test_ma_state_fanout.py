@@ -1,7 +1,9 @@
 import json
+from threading import Event
 
 import pytest
-from app.guest_app import app
+from app import core
+from app.guest_app import app, hub
 from conftest import connected_state, wait_until
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -38,6 +40,73 @@ def test_ma_changes_fan_out_to_all_clients_with_per_client_privileges(fake_ma, i
             seen_by_viewer = receive_until(two, lambda m: m["type"] == "state" and len(m["queue"]) == 3)
             assert seen_by_viewer["queue"][2]["title"] == "Three"
             assert receive_until(one, lambda m: m["type"] == "state" and m["queue"] == []) is not None
+
+
+def test_queue_marker_republishes_when_ma_event_precedes_acknowledgment(fake_ma, issue_access, monkeypatch) -> None:
+    headers = issue_access(["search", "queue_add", "queue_visibility"])[0]
+    original = fake_ma._handle_command
+    withheld = []
+
+    async def handle(socket, message):
+        if message["command"] != "player_queues/play_media":
+            await original(socket, message)
+            return
+        withheld.append((socket, fake_ma._reply(message)))
+        await socket.send(json.dumps({"event": "queue_items_updated", "object_id": "p1"}))
+
+    monkeypatch.setattr(fake_ma, "_handle_command", handle)
+    with TestClient(app) as client:
+        connected_state(client, headers)
+        offer = client.get("/api/v1/player/search", headers=headers, params={"q": "song"}).json()["tracks"][0]
+        with client.websocket_connect("/api/v1/playback/ws", headers=headers) as socket:
+            socket.send_json({"type": "subscribe"})
+            receive_until(socket, lambda m: m["type"] == "state")
+            socket.send_json({"type": "action", "id": "add", "action": "add_to_queue",
+                              "params": {"result_id": offer["result_id"]}})
+            before = receive_until(socket, lambda m: m["type"] == "state" and len(m["queue"]) == 3)
+            assert "marker" not in before["queue"][-1]
+
+            upstream, reply = withheld.pop()
+            fake_ma._call(upstream.send(json.dumps(reply)))
+            after = socket.receive_json()
+            assert after["type"] == "state"
+            assert after["queue"][-1]["marker"] == {"color_id": 0, "mark_id": 0}
+            assert client.get("/api/v1/player/queue", headers=headers).json()["items"] == after["queue"]
+            assert client.get("/api/v1/player/state", headers=headers).json()["queue"] == after["queue"]
+            assert receive_until(socket, lambda m: m["type"] == "result")["applied"]
+
+
+def test_idle_queue_viewer_loses_marker_when_contributor_is_removed(fake_ma, issue_access, monkeypatch) -> None:
+    contributor, contributor_id, _ = issue_access(["search", "queue_add"])
+    viewer = issue_access(["queue_visibility"])[0]
+    cleared = Event()
+    push = hub.push_latest
+
+    def observe(socket, payload):
+        push(socket, payload)
+        if payload.get("type") == "state" and len(payload["queue"]) == 3 and "marker" not in payload["queue"][-1]:
+            cleared.set()
+
+    with TestClient(app) as client:
+        connected_state(client, viewer)
+        offer = client.get("/api/v1/player/search", headers=contributor, params={"q": "song"}).json()["tracks"][0]
+        with client.websocket_connect("/api/v1/playback/ws", headers=viewer) as socket:
+            socket.send_json({"type": "subscribe"})
+            receive_until(socket, lambda m: m["type"] == "state")
+            add = client.post("/api/v1/player/actions", headers=contributor, json={
+                "action": "add_to_queue", "params": {"result_id": offer["result_id"]},
+            })
+            assert add.json()["applied"]
+            marked = receive_until(socket, lambda m: m["type"] == "state" and len(m["queue"]) == 3
+                                   and "marker" in m["queue"][-1])["queue"][-1]
+
+            monkeypatch.setattr(hub, "push_latest", observe)
+            with core.connect() as db:
+                db.execute("DELETE FROM devices WHERE id = ?", (contributor_id,))
+            expected = {key: value for key, value in marked.items() if key != "marker"}
+            assert client.get("/api/v1/player/queue", headers=viewer).json()["items"][-1] == expected
+            assert cleared.wait(timeout=5), "idle viewer did not receive marker removal"
+            receive_until(socket, lambda m: m["type"] == "state" and m["queue"][-1] == expected)
 
 
 def test_upcoming_queue_tracks_playback_and_external_reorder(fake_ma, issue_access) -> None:

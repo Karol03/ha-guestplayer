@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from time import sleep
 
@@ -25,6 +26,80 @@ def _headers() -> dict[str, str]:
         "X-HA-Verified-Groups": "system-admin",
         "X-GuestPlayer-CSRF": "1",
     }
+
+
+@pytest.mark.parametrize(("allowance", "status"), [(0, 422), (1, 200), (32, 200), (33, 422)])
+def test_manual_and_dashboard_report_full_allowance_range(tmp_path, monkeypatch, allowance, status) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    now = datetime.now(UTC)
+    settings = {"usage_limit": allowance, "privileges": ["volume"]}
+    with TestClient(admin_app.app, headers=_headers()) as client:
+        manual = client.post("/api/v1/admin/invitations", json={
+            **settings, "start_at": now.isoformat(), "end_at": (now + timedelta(hours=1)).isoformat(),
+        })
+        dashboard = client.put("/api/v1/admin/config", json={"fast_invitation": {
+            "enabled": True, "settings": {**settings, "lifetime_minutes": 15},
+        }})
+        assert manual.status_code == dashboard.status_code == status
+        if status == 200:
+            assert manual.json()["invitation"]["usage_limit"] == allowance
+            config = client.get("/api/v1/admin/config").json()["configuration"]
+            assert config["fast_invitation"]["settings"]["usage_limit"] == allowance
+        else:
+            for response in (manual, dashboard):
+                error = response.json()["error"]
+                assert error["code"] == "http_422"
+                details = [detail for detail in error["details"] if detail["field"].endswith(".usage_limit")]
+                assert len(details) == 1
+                assert "between 1 and 32" in details[0]["message"]
+
+
+def test_manual_and_dashboard_share_last_group_slot(tmp_path, monkeypatch, make_invitation) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    invitations = [make_invitation()[0] for _ in range(15)]
+    headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}
+    now = datetime.now(UTC)
+    base = "/api/v1/admin/invitations"
+    payload = {"start_at": now.isoformat(), "end_at": (now + timedelta(hours=1)).isoformat(),
+               "usage_limit": 1, "privileges": ["volume"]}
+    with TestClient(admin_app.app, headers=headers) as client:
+        assert client.put("/api/v1/admin/config", json={"fast_invitation": {
+            "enabled": True, "settings": {"lifetime_minutes": 15, "usage_limit": 1, "privileges": ["volume"]},
+        }}).status_code == 200
+        with core.connect() as db:
+            db.execute("UPDATE invitations SET active=0, deactivated_at=? WHERE id=?",
+                       (now.isoformat(), invitations[0]))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            manual = pool.submit(client.post, base, json=payload)
+            dashboard = pool.submit(client.post, f"{base}/fast", json={})
+            assert sorted((manual.result().status_code, dashboard.result().status_code)) == [200, 409]
+        for path, body in [(base, payload), (f"{base}/fast", {})]:
+            failure = client.post(path, json=body)
+            assert failure.status_code == 409
+            assert failure.json()["error"]["code"] == "invitation_group_limit"
+            assert "token" not in failure.json()
+        assert client.delete(f"{base}/{invitations[1]}").status_code == 200
+        assert client.post(f"{base}/fast", json={}).status_code == 200
+        legacy_id, _ = make_invitation()
+        assert len(client.get(base).json()["items"]) == 17
+        assert client.post(base, json=payload).status_code == 409
+        assert client.delete(f"{base}/{legacy_id}").status_code == 200
+        assert client.post(base, json=payload).status_code == 409
+
+
+def test_admin_device_markers_are_unique_and_do_not_leak_credentials(tmp_path, monkeypatch, issue_access) -> None:
+    _authorized_database(tmp_path, monkeypatch)
+    _, first, _ = issue_access()
+    _, second, _ = issue_access()
+    with core.connect() as db:
+        db.execute("UPDATE devices SET invitation_id=NULL, active=0 WHERE id=?", (second,))
+        db.execute("INSERT INTO devices(id,name,key,created_at) VALUES('old','Old','old','now')")
+    with TestClient(admin_app.app, headers=_headers()) as client:
+        devices = {item["id"]: item for item in client.get("/api/v1/admin/devices").json()["items"]}
+        assert devices[first]["marker"] != devices[second]["marker"]
+        assert devices["old"]["marker"] is None
+        assert all(not {"token", "token_hash", "marker_slot"}.intersection(item) for item in devices.values())
+        assert client.get("/api/v1/admin/devices").json()["items"] == list(devices.values())
 
 
 def test_delegated_member_can_generate_and_manage_invitations(tmp_path, monkeypatch) -> None:
@@ -59,7 +134,7 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
     _authorized_database(tmp_path, monkeypatch)
     headers = {**_headers(), "X-GuestPlayer-Expected-User": "admin"}
     path = "/api/v1/admin/invitations/fast"
-    settings = {"lifetime_minutes": 15, "usage_limit": 2, "privileges": ["volume"]}
+    settings = {"lifetime_minutes": 15, "usage_limit": 32, "privileges": ["volume"]}
     with TestClient(admin_app.app) as client:
         def save(enabled, settings):
             return client.put("/api/v1/admin/config", headers=headers, json={
@@ -67,6 +142,10 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
             })
 
         assert client.post(path, headers=headers, json={}).status_code == 409
+        for invalid_limit in (0, 33):
+            rejected = save(True, {**settings, "usage_limit": invalid_limit})
+            assert rejected.status_code == 422
+            assert any(item["field"].endswith("usage_limit") for item in rejected.json()["error"]["details"])
         assert save(True, settings).status_code == 200
         for omitted, status in (
             ("X-HA-Verified-User", 401), ("X-GuestPlayer-CSRF", 403), ("X-GuestPlayer-Expected-User", 403),
@@ -93,7 +172,7 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
         start = datetime.fromisoformat(details["start_at"])
         assert before <= start <= datetime.now(UTC)
         assert datetime.fromisoformat(details["end_at"]) - start == timedelta(minutes=15)
-        assert details["usage_limit"] == 2 and details["privileges"] == ["volume"]
+        assert details["usage_limit"] == 32 and details["privileges"] == ["volume"]
         assert first["public_url"] == "https://music.example"
 
         changed = {**settings, "usage_limit": 1, "privileges": ["seek"]}
@@ -106,7 +185,7 @@ def test_fast_generation_uses_saved_snapshot_and_does_not_change_prior_invitatio
         assert client.post(path, headers=headers, json={}).status_code == 409
         rows = client.get("/api/v1/admin/invitations", headers=headers).json()["items"]
         assert {row["id"]: row["usage_limit"] for row in rows} == {
-            details["id"]: 2, second["invitation"]["id"]: 1,
+            details["id"]: 32, second["invitation"]["id"]: 1,
         }
         assert all("token" not in row for row in rows)
         assert {row["source"] for row in rows} == {"dashboard"}
@@ -211,7 +290,7 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
             json={
                 "start_at": start.isoformat(),
                 "end_at": end.isoformat(),
-                "usage_limit": 16,
+                "usage_limit": 32,
                 "privileges": privileges,
             },
         )
@@ -255,7 +334,7 @@ def test_invitation_creation_validates_boundaries_and_hides_tokens_from_lists(tm
             json={
                 "start_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
                 "end_at": end.isoformat(),
-                "usage_limit": 17,
+                "usage_limit": 33,
                 "privileges": ["volume"],
             },
         )
@@ -269,8 +348,8 @@ def test_full_invitation_deletion_removes_invitation_and_its_device_tokens(tmp_p
     with core.connect() as db:
         db.execute("UPDATE invitations SET usage_count=usage_limit WHERE id=?", (invitation_id,))
         db.execute(
-            "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash) "
-            "VALUES(?,?,?,?,0,?,?)",
+            "INSERT INTO devices(id,name,key,invitation_id,active,created_at,token_hash,marker_slot) "
+            "VALUES(?,?,?,?,0,?,?,511)",
             ("second-device", "Second device", "second-key", invitation_id,
              datetime.now(UTC).isoformat(), "second-device-hash"),
         )

@@ -6,7 +6,7 @@ import pytest
 from app import guest_app
 from app.guest_app import app
 from app.services import rate_limit
-from conftest import connected_state
+from conftest import connected_state, wait_until
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -61,6 +61,33 @@ def test_guest_state_and_queue_omit_internal_metadata(fake_ma, issue_access) -> 
             state = socket.receive_json()
             assert state["type"] == "state"
             assert_public_state(state)
+
+
+def test_only_queue_viewers_receive_marker_coordinates(fake_ma, issue_access) -> None:
+    guest, device_id, _ = issue_access(["search", "queue_add"])
+    viewer = issue_access(["queue_visibility"])[0]
+    with TestClient(app) as client:
+        connected_state(client, guest)
+        offer = client.get("/api/v1/player/search", headers=guest, params={"q": "song"}).json()["tracks"][0]
+        body = {"action": "add_to_queue", "params": {"result_id": offer["result_id"]}}
+        assert client.post("/api/v1/player/actions", headers=guest, json=body).json()["applied"]
+        fake_ma.push("queue_items_updated", None, "p1")
+        wait_until(lambda: len(client.get("/api/v1/player/queue", headers=viewer).json()["items"]) == 3)
+
+        assert client.get("/api/v1/player/queue", headers=guest).json() == {"items": []}
+        assert client.get("/api/v1/player/state", headers=guest).json()["queue"] == []
+        with client.websocket_connect("/api/v1/playback/ws", headers=guest) as socket:
+            socket.send_json({"type": "subscribe"})
+            assert socket.receive_json()["queue"] == []
+        with client.websocket_connect("/api/v1/playback/ws", headers=viewer) as socket:
+            socket.send_json({"type": "subscribe"})
+            queue = socket.receive_json()["queue"]
+            assert queue[-1] == {
+                "queue_item_id": "added-1", "position": 2, "title": "Found", "artist": None,
+                "album": None, "duration": None, "marker": {"color_id": 0, "mark_id": 0},
+            }
+            assert device_id not in str(queue)
+            assert all("marker" not in row for row in queue[:-1])
 
 
 def test_websocket_handshake_without_valid_cookie_is_closed() -> None:

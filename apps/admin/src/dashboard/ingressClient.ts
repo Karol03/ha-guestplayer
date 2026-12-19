@@ -1,5 +1,6 @@
 import type { InvitationCreateResponse } from "@guestplayer/shared";
 import { buildInvitationUrl } from "../services/invitationUrl";
+import { MAX_INVITATION_GROUPS } from "../invitationLimits";
 
 type IngressMessage =
   | { type: "supervisor/ingress/info" | "supervisor/ingress/session"; slug: string }
@@ -116,6 +117,13 @@ export async function postFastInvitation(
       signal,
     });
     signal.throwIfAborted();
+    if (response.status === 409) {
+      const body = await response.json().catch(() => null);
+      signal.throwIfAborted();
+      if (body?.error?.code === "invitation_group_limit") {
+        throw new InvitationFailure(`The limit of ${MAX_INVITATION_GROUPS} invitation groups was reached. Remove an invitation first.`);
+      }
+    }
     if (!response.ok) throw new InvitationFailure(creationErrors[response.status] ?? creationUnconfirmed);
     const { token, public_url, invitation } = await response.json() as Partial<InvitationCreateResponse>;
     signal.throwIfAborted();

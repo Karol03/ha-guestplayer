@@ -1,6 +1,8 @@
 import logging
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from app import admin_app, core, guest_app
 from fastapi.testclient import TestClient
 
@@ -9,6 +11,72 @@ ADMIN = {
     "X-HA-Verified-Source": "supervisor",
     "X-HA-Verified-Groups": "system-admin",
 }
+
+
+def test_invitation_admits_only_32_distinct_devices(make_invitation) -> None:
+    _, token = make_invitation(usage_limit=32)
+    with TestClient(guest_app.app, base_url="https://testserver") as client:
+        def redeem(_):
+            request = client.build_request("POST", "/invitation", json={"token": token},
+                                           headers={"Origin": "https://testserver"})
+            request.headers.pop("cookie", None)
+            return client.send(request).status_code
+
+        assert [redeem(i) for i in range(31)] == [204] * 31
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(redeem, range(2))) == [204, 404]
+
+
+@pytest.mark.parametrize("source", ["addon", "dashboard"])
+def test_admin_created_invitation_admits_32_devices_and_preserves_sessions(source, monkeypatch) -> None:
+    monkeypatch.setenv("GUESTPLAYER_PUBLIC_URL", "https://music.example")
+    with core.connect() as db:
+        db.execute("UPDATE configuration SET allowed_admin_ids=? WHERE id=1", ('["admin"]',))
+    headers = {**ADMIN, "X-GuestPlayer-CSRF": "1", "X-GuestPlayer-Expected-User": "admin"}
+    path = "/api/v1/admin/invitations"
+    settings = {"usage_limit": 32, "privileges": ["volume"]}
+    with TestClient(admin_app.app, headers=headers) as admin:
+        if source == "dashboard":
+            saved = admin.put("/api/v1/admin/config", json={"fast_invitation": {
+                "enabled": True, "settings": {**settings, "lifetime_minutes": 15},
+            }})
+            assert saved.status_code == 200
+            created = admin.post(f"{path}/fast", json={})
+        else:
+            now = datetime.now(UTC)
+            created = admin.post(path, json={
+                **settings, "start_at": now.isoformat(), "end_at": (now + timedelta(minutes=15)).isoformat(),
+            })
+        assert created.status_code == 200
+        invitation = created.json()
+        assert invitation["invitation"]["source"] == source
+        assert invitation["invitation"]["usage_limit"] == 32
+
+        with TestClient(guest_app.app, base_url="https://testserver") as guest:
+            def redeem(cookie=None):
+                guest.cookies.clear()
+                headers = {"Origin": "https://testserver"}
+                if cookie:
+                    headers["Cookie"] = f"gp_access={cookie}"
+                return guest.post("/invitation", json={"token": invitation["token"]}, headers=headers)
+
+            sessions = []
+            for _ in range(32):
+                joined = redeem()
+                assert joined.status_code == 204
+                sessions.append(joined.cookies["gp_access"])
+            assert len(set(sessions)) == 32
+            denied = redeem()
+            assert denied.status_code == 404 and not denied.cookies
+            for cookie in sessions:
+                session = guest.get("/api/v1/session", headers={"Cookie": f"gp_access={cookie}"})
+                assert session.status_code == 200
+            rejoined = redeem(sessions[0])
+            assert rejoined.status_code == 204 and not rejoined.cookies
+
+        listed = admin.get(path).json()["items"]
+        assert listed[0]["id"] == invitation["invitation"]["id"]
+        assert listed[0]["usage_count"] == 32
 
 
 def test_redeemed_device_is_listed_and_secrets_stay_out_of_logs(

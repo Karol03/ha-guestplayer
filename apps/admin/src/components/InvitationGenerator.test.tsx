@@ -23,10 +23,10 @@ test("keeps the original form defaults and validates before creation", async () 
   expect(limit).toHaveValue(1);
   expect(generate).toBeDisabled();
   fireEvent.click(screen.getByLabelText("Volume"));
-  fireEvent.change(limit, { target: { value: "17" } });
+  fireEvent.change(limit, { target: { value: "33" } });
   fireEvent.click(generate);
-  expect(await screen.findByRole("alert")).toHaveTextContent("between 1 and 16");
-  expect(limit).toHaveValue(17);
+  expect(await screen.findByRole("alert")).toHaveTextContent("between 1 and 32");
+  expect(limit).toHaveValue(33);
   expect(screen.getByLabelText("Volume")).toBeChecked();
   expect(create).not.toHaveBeenCalled();
 });
@@ -80,6 +80,15 @@ test("downloads the standalone PNG for each current invitation link", async () =
   } finally {
     qr.mockRestore();
   }
+});
+
+test("reports the group limit without returning sharing details", async () => {
+  const create = vi.fn().mockRejectedValue(new Error("The limit of 16 invitation groups was reached."));
+  render(<InvitationGenerator onGenerate={create} />);
+  generateFromForm();
+  expect(await screen.findByRole("alert")).toHaveTextContent("16 invitation groups");
+  expect(screen.queryByLabelText("Invitation link")).not.toBeInTheDocument();
+  expect(screen.queryByAltText("Invitation link QR code")).not.toBeInTheDocument();
 });
 
 test("preserves the link and token when QR rendering fails and prevents repeat creation", async () => {

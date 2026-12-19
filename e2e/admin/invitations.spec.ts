@@ -42,7 +42,7 @@ test("admin can generate an invitation and review it without token leakage", asy
 
   await page.getByLabel("Start date").fill(localInput(new Date(Date.now() - 60 * 60 * 1000)));
   await page.getByLabel("End date").fill(localInput(new Date(Date.now() + 2 * 60 * 60 * 1000)));
-  await page.getByLabel("Usage limit").fill("2");
+  await page.getByLabel("Usage limit").fill("32");
   const generate = page.getByRole("button", { name: "Generate invitation" });
   await expect(generate).toBeDisabled();
   await page.getByRole("checkbox", { name: "Volume", exact: true }).check();
@@ -54,7 +54,7 @@ test("admin can generate an invitation and review it without token leakage", asy
   expect(new URL(link).hash).toBe(`#token=${encodeURIComponent(token)}`);
   const firstPng = await downloadQr(page);
   await page.getByRole("button", { name: "Close dialog" }).click();
-  const card = page.getByRole("article").filter({ hasText: "0 / 2" });
+  const card = page.getByRole("article").filter({ hasText: "0 / 32" });
   await expect(card).toHaveCount(1);
   await card.getByRole("button", { name: /Permissions:/ }).click();
   const permissions = page.getByRole("dialog", { name: "Permissions" });
@@ -360,7 +360,9 @@ test('devices with the same reported model remain separately manageable', async 
     await tiles.nth(i).click();
     await expect(details.getByText(summary, { exact: true })).toBeVisible();
     await expect(details.getByText(joinTime, { exact: true })).toBeVisible();
-    await expect(details.locator(".device-summary svg path")).toHaveAttribute("d", (await tile.locator("svg path").getAttribute("d"))!);
+    await expect(details.locator(".device-summary svg path")).toHaveAttribute(
+      "d", (await tile.locator("svg:not(.user-mark) path").getAttribute("d"))!,
+    );
     await expect(details.locator("code")).toHaveCount(0);
     await expect(details).not.toContainText("131.0.6778.81");
     await details.getByRole("button", { name: "Close dialog" }).click();
@@ -481,9 +483,9 @@ test("admin rejects invalid invitation date and usage boundaries", async ({ page
   await expect(page.getByRole("alert")).toContainText("one year ahead");
 
   await end.fill(localInput(new Date(Date.now() + 2 * 60 * 60 * 1000)));
-  await limit.fill("17");
+  await limit.fill("33");
   await generate.click();
-  await expect(page.getByRole("alert")).toContainText("between 1 and 16");
+  await expect(page.getByRole("alert")).toContainText("between 1 and 32");
 });
 
 test("admin page is protected without authorized ingress and is absent on the guest server", async ({ browser, request }) => {

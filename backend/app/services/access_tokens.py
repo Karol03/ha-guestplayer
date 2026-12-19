@@ -6,13 +6,15 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
 from uuid import uuid4
 
+from app.core import connect
 from app.services.device_summary import DeviceSummary
+from app.services.invitation_limits import available_marker_slot, marker_coordinates
 
 
 def generate_token() -> str:
@@ -145,11 +147,15 @@ def redeem_invitation(db, invitation_token: str, summary: DeviceSummary,
         if updated.rowcount != 1:
             db.rollback()
             return None
+        slot = available_marker_slot(db)
+        if slot is None:
+            db.rollback()
+            return None
         db.execute(
             "INSERT INTO devices(id, name, key, invitation_id, active, created_at, "
-            "token_hash, token_issued_at, device_summary) VALUES(?,?,?,?,1,?,?,?,?)",
+            "token_hash, token_issued_at, device_summary, marker_slot) VALUES(?,?,?,?,1,?,?,?,?,?)",
             (str(uuid4()), summary.model or "Unknown", generate_device_key(),
-             invitation["id"], stamp, hash_token(token), stamp, json.dumps(asdict(summary))),
+             invitation["id"], stamp, hash_token(token), stamp, json.dumps(asdict(summary)), slot),
         )
         db.commit()
     except Exception:
@@ -159,3 +165,17 @@ def redeem_invitation(db, invitation_token: str, summary: DeviceSummary,
     if end_at.tzinfo is None:
         end_at = end_at.replace(tzinfo=UTC)
     return token, max(1, int((end_at - current).total_seconds()))
+
+
+def retained_device_markers(device_ids: set[str]) -> dict[str, dict[str, int]]:
+    if not device_ids:
+        return {}
+    # The caller supplies only IDs in the bounded, visible queue page.
+    parameters = ",".join("?" for _ in device_ids)
+    with closing(connect()) as db:
+        rows = db.execute(
+            f"SELECT id, marker_slot FROM devices WHERE id IN ({parameters}) AND marker_slot IS NOT NULL",
+            tuple(device_ids),
+        )
+        return {row["id"]: marker for row in rows
+                if (marker := marker_coordinates(row["marker_slot"])) is not None}

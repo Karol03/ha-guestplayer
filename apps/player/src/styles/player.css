@@ -44,7 +44,7 @@
 .player button:active, .player :disabled { opacity: .55; }
 .player :disabled { cursor: default; }
 .player :focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
-.player svg { display: block; width: 26px; height: 26px; margin: auto; fill: currentColor; }
+.player svg:where(:not(.user-mark)) { display: block; width: 26px; height: 26px; margin: auto; fill: currentColor; }
 
 .player input[type="range"] {
   --fill: var(--red);
@@ -158,6 +158,7 @@
   border-bottom: 1px solid var(--line);
 }
 .song.numbered { grid-template-columns: auto minmax(0, 1fr) auto; }
+.queue .song.numbered:has(> .user-mark) { grid-template-columns: auto minmax(0, 1fr) 32px auto; }
 .song.search-result { grid-template-columns: auto minmax(0, 1fr) auto; }
 .search-result .song-text { overflow-wrap: anywhere; }
 .search-artwork-slot {

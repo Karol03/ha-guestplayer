@@ -32,6 +32,11 @@ export interface DeviceSummary {
   browser_version: string | null;
 }
 
+export interface TokenMarker {
+  color_id: number;
+  mark_id: number;
+}
+
 export interface AdminDevice {
   id: string;
   name: string;
@@ -40,6 +45,7 @@ export interface AdminDevice {
   active: boolean;
   created_at: string;
   device_summary: DeviceSummary | null;
+  marker?: TokenMarker | null;
   deactivated_at?: string | null;
 }
 

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
+import { UserMark } from "@guestplayer/shared";
 import { useMessages } from "../localization/LocaleProvider";
 import { can } from "../services/playerApi";
 import type { Privilege, QueueItem } from "../services/playerApi";
@@ -186,6 +187,7 @@ export function QueueView({ privileges, queue, disabled, onAction }: Props) {
           onKeyDown={event => keyDown(event, item.queue_item_id)}>
           <small aria-hidden="true">{String(index + 1).padStart(2, "0")}</small>
           <div className="song-text"><b>{title}</b>{item.artist && <span>{item.artist}</span>}</div>
+          <UserMark marker={item.marker} />
           {edit && <button type="button" className="queue-grip" disabled={disabled} aria-label={text.reorder(title)}
             aria-keyshortcuts={clear ? "ArrowUp ArrowDown Delete" : "ArrowUp ArrowDown"}><PlayerIcon name="grip" /></button>}
         </li>;

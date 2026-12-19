@@ -7,6 +7,11 @@ from typing import Self
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.services.invitation_limits import (
+    MAX_DEVICES_PER_INVITATION,
+    MIN_DEVICES_PER_INVITATION,
+    report_invitation_allowance_range,
+)
 from app.services.invitations import Privilege, create_invitation, invitation_public_url
 
 
@@ -14,8 +19,10 @@ class FastInvitationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     lifetime_minutes: int = Field(strict=True, ge=1, le=365 * 24 * 60)
-    usage_limit: int = Field(strict=True, ge=1, le=16)
+    usage_limit: int = Field(strict=True, ge=MIN_DEVICES_PER_INVITATION, le=MAX_DEVICES_PER_INVITATION)
     privileges: list[Privilege] = Field(min_length=1)
+
+    _report_usage_limit = field_validator("usage_limit", mode="wrap")(report_invitation_allowance_range)
 
     @field_validator("privileges")
     @classmethod

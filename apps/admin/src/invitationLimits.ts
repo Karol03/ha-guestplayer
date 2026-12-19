@@ -1,0 +1,2 @@
+export const MAX_DEVICES_PER_INVITATION = 32;
+export const MAX_INVITATION_GROUPS = 16;

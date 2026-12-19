@@ -42,12 +42,13 @@ async def player_action(body: PlayerAction, device: Device) -> dict[str, Any]:
 
 
 @router.get("/state")
-def player_state(device: Device) -> dict[str, Any]:
+async def player_state(device: Device) -> dict[str, Any]:
+    # Keep queue snapshots on the same event loop as WebSocket fan-out and MA updates.
     return ma_proxy.state_view(device)
 
 
 @router.get("/queue")
-def player_queue(device: Device) -> dict[str, Any]:
+async def player_queue(device: Device) -> dict[str, Any]:
     return ma_proxy.get_queue(device)
 
 

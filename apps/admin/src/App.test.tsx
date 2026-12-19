@@ -52,9 +52,9 @@ test("saves dashboard invitation properties while disabled and toggles generatio
   fireEvent.click(saveButton);
   expect(panel.getByRole("alert")).toHaveTextContent("1 and 525,600");
   fireEvent.change(lifetime, { target: { value: "15" } });
-  fireEvent.change(uses, { target: { value: "17" } });
+  fireEvent.change(uses, { target: { value: "33" } });
   fireEvent.click(saveButton);
-  expect(panel.getByRole("alert")).toHaveTextContent("1 and 16");
+  expect(panel.getByRole("alert")).toHaveTextContent("1 and 32");
   fireEvent.change(uses, { target: { value: "2" } });
   fireEvent.click(saveButton);
   expect(panel.getByRole("alert")).toHaveTextContent("Select at least one privilege");

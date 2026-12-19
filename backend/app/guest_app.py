@@ -95,15 +95,27 @@ app.add_middleware(CORSMiddleware, allow_origins=allowed_origins(), allow_method
                    allow_headers=["content-type", "x-ingress-user", "x-ingress-source"])
 
 
+async def _refresh_queue_markers() -> None:
+    # Admin and guest run in separate processes, so deletions need not coincide with an MA event.
+    while True:
+        await asyncio.sleep(2)
+        await ma_proxy.refresh_queue_markers()
+
+
 @app.on_event("startup")
 async def startup() -> None:
     await asyncio.to_thread(wait_for_schema)
     ma_proxy.on_health = lambda health: save_ma_status(health["status"], health["last_synced_at"])
     await ma_proxy.start()
+    app.state.queue_marker_refresh = asyncio.create_task(_refresh_queue_markers())
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
+    task = app.state.queue_marker_refresh
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
     await ma_proxy.stop()
 
 

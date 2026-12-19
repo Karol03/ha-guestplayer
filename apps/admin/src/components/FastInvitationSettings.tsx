@@ -5,11 +5,12 @@ import type {
   InvitationPrivilege,
 } from "@guestplayer/shared";
 import { getConfig, saveConfig } from "../services/adminApi";
+import { MAX_DEVICES_PER_INVITATION } from "../invitationLimits";
 import { AdminDialog, AdminIcon } from "./AdminDialog";
 import { privilegeLabels } from "./invitationOverviewModel";
 
 const maxLifetime = 525_600;
-const maxUses = 16;
+const maxUses = MAX_DEVICES_PER_INVITATION;
 const privileges = Object.keys(privilegeLabels) as InvitationPrivilege[];
 
 function toDraft(preset: FastInvitationPreset) {
@@ -76,7 +77,7 @@ export function FastInvitationSettings({ fallbackFocus }: { fallbackFocus: () =>
       return;
     }
     if (!Number.isInteger(uses) || uses < 1 || uses > maxUses) {
-      setError("Usage limit must be a whole number between 1 and 16.");
+      setError(`Usage limit must be a whole number between 1 and ${maxUses}.`);
       return;
     }
     if (draft.privileges.length === 0) {

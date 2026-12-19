@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { Privilege } from "../services/playerApi";
 import { QueueView } from "./QueueView";
 
 const queue = ["One", "Two", "Three"].map((title, position) => ({
@@ -7,6 +8,21 @@ const queue = ["One", "Two", "Three"].map((title, position) => ({
 
 const swipeHint = /Swipe left or right to remove\./;
 const dragHint = /Drag the handle to reorder\./;
+
+test("keeps a mark with its queue item when rows reorder", () => {
+  const marked = { ...queue[0], artist: "Performer", marker: { color_id: 0, mark_id: 18 } };
+  const props = { privileges: ["queue_edit"] as Privilege[], disabled: false, onAction: vi.fn() };
+  const { rerender } = render(<QueueView {...props} queue={[marked, queue[1]]} />);
+  const mark = screen.getAllByRole("listitem")[0].querySelector(".user-mark");
+  expect(mark?.querySelector("path")).toHaveAttribute("d", "M9 29 L10 29 M29 19 L30 19 M49 9 L50 9");
+  expect(mark?.querySelector("path")).toHaveAttribute("stroke-width", "8");
+  expect(screen.getByText("One").tagName).toBe("B");
+  expect(screen.getByText("Performer").tagName).toBe("SPAN");
+  rerender(<QueueView {...props} queue={[queue[1], marked]} />);
+  const [unmarkedRow, markedRow] = screen.getAllByRole("listitem");
+  expect(unmarkedRow.querySelector(".user-mark")).toBeNull();
+  expect(markedRow.querySelector(".user-mark")).toBe(mark);
+});
 
 test("shows gesture hints only while the queue is empty", () => {
   const props = { privileges: ["queue_edit", "queue_clear"], onAction: vi.fn(), disabled: false };

@@ -15,13 +15,16 @@ for (const { width, colorScheme } of [{ width: 320, colorScheme: "dark" }, { wid
     await page.emulateMedia({ colorScheme });
     await page.goto(`${ADMIN_URL}/admin/`);
     const invitation = page.getByRole("article", { name: "Invitation e2e-active" });
-    const device = invitation.getByRole("button", { name: /^E2E Active Device / });
+    const device = invitation.getByRole("button", { name: /^E2E Player Volume Device / });
     await expect(device).toBeVisible();
+    const mark = device.locator("svg.user-mark");
+    await expect(mark).toHaveAttribute("viewBox", "-2 -2 64 44");
+    await expect(mark.locator("path")).toHaveAttribute("color", "#753D92");
     expect(await device.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await device.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Device details" });
-    await expect(dialog.getByText("E2E Active Device", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("E2E Player Volume Device", { exact: true })).toBeVisible();
     await expect(dialog.getByText(/^\d{2}:\d{2} \d{2}-\d{2}-\d{4}$/)).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeFocused();
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

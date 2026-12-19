@@ -1,10 +1,12 @@
-import type { InvitationPrivilege } from "@guestplayer/shared";
+import type { InvitationPrivilege, TokenMarker } from "@guestplayer/shared";
 import { apiClient } from "./apiClient";
 
 export type Privilege = InvitationPrivilege;
 export type ConnectionStatus = "unconfigured" | "connecting" | "connected" | "unavailable" | "auth_failed";
 export type ArtworkSource = "spotify" | "youtube" | "apple_music" | "tidal" | "local_library";
-export interface QueueItem { queue_item_id: string; position: number; title: string | null; artist: string | null }
+export interface QueueItem {
+  queue_item_id: string; position: number; title: string | null; artist: string | null; marker?: TokenMarker;
+}
 export interface SearchItem {
   result_id: string;
   can_queue: boolean;

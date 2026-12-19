@@ -118,6 +118,37 @@ def test_all_invalid_cases_are_identical_404(make_invitation) -> None:
         assert db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == before
 
 
+def test_full_marker_pool_rejects_new_device_without_affecting_existing_session(make_invitation) -> None:
+    invitation_id, token = make_invitation(["volume"], usage_limit=2)
+    _, expired = make_invitation(start_offset=-120, end_offset=-60)
+    with TestClient(guest_app.app, base_url="https://testserver") as client:
+        first = _redeem(client, token)
+        assert first.status_code == 204
+        cookie = {"Cookie": f"gp_access={first.cookies['gp_access']}"}
+        with core.connect() as db:
+            taken = db.execute("SELECT marker_slot FROM devices WHERE invitation_id=?", (invitation_id,)).fetchone()[0]
+            db.executemany(
+                "INSERT INTO devices(id,name,key,active,created_at,token_hash,marker_slot) "
+                "VALUES(?1,?1,?1,0,'now',?1,?2)",
+                [(f"fixture-device-{slot}", slot) for slot in range(512) if slot != taken],
+            )
+        client.cookies.clear()
+        denied = _redeem(client, token)
+        generic = _redeem(client, expired)
+        assert denied.status_code == generic.status_code == 404
+        assert denied.text == generic.text
+        assert "set-cookie" not in denied.headers
+
+        assert client.get("/api/v1/session", headers=cookie).status_code == 200
+        reopened = _redeem(client, token, headers=cookie)
+        assert reopened.status_code == 204 and "set-cookie" not in reopened.headers
+
+    with core.connect() as db:
+        assert db.execute("SELECT usage_count FROM invitations WHERE id=?", (invitation_id,)).fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM devices WHERE invitation_id=?", (invitation_id,)).fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 512
+
+
 def test_malformed_tokens_skip_database_and_still_count_as_failures(make_invitation, monkeypatch) -> None:
     _, valid = make_invitation()
     connect = Mock()

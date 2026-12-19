@@ -14,6 +14,7 @@ from app.services.access_tokens import (
     hash_token,
     redemption_limiter,
 )
+from app.services.invitation_limits import available_marker_slot
 from app.services.invitations import PRIVILEGES
 from fake_music_assistant import FakeMusicAssistant
 
@@ -26,9 +27,10 @@ def no_action_cooldown(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _migrated_database(monkeypatch):
+def _migrated_database(monkeypatch, tmp_path):
     # In production start.sh migrates once before the applications start; tests do it here.
     monkeypatch.setenv("GUESTPLAYER_SCHEMA_WAIT_SECONDS", "1")
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "pytest-default.sqlite3")
     core.run_migrations()
 
 
@@ -72,9 +74,9 @@ def issue_access():
             now = datetime.now(UTC).isoformat()
             db.execute(
                 "INSERT INTO devices(id, name, key, invitation_id, active, created_at, token_hash, "
-                "token_issued_at) VALUES(?,?,?,?,1,?,?,?)",
+                "token_issued_at, marker_slot) VALUES(?,?,?,?,1,?,?,?,?)",
                 (device_id, "Test browser", generate_device_key(), invitation_id, now,
-                 hash_token(token), now),
+                 hash_token(token), now, available_marker_slot(db)),
             )
         return {"Cookie": f"{COOKIE_NAME}={token}", "Origin": "http://testserver"}, device_id, invitation_id
 

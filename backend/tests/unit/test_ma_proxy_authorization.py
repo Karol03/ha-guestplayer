@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from app import core
 from app.services.invitations import PRIVILEGES
 from app.services.ma_proxy import (
     ACTION_COOLDOWN_SECONDS,
@@ -16,6 +17,7 @@ from app.services.music_assistant import (
     STATUS_CONNECTED,
     STATUS_UNAVAILABLE,
     STATUS_UNCONFIGURED,
+    MusicAssistantCommandRejected,
     MusicAssistantError,
 )
 
@@ -252,7 +254,7 @@ def test_indeterminate_add_keeps_reserved_capacity_after_reconnect() -> None:
     asyncio.run(scenario())
 
 
-def test_acknowledged_add_is_attributed_after_reconnect(monkeypatch) -> None:
+def test_acknowledged_add_is_charged_to_device_after_reconnect(monkeypatch) -> None:
     monkeypatch.setattr("app.services.ma_proxy.MAX_PENDING_DEVICE_ITEMS", 1)
 
     async def scenario():
@@ -278,6 +280,168 @@ def test_acknowledged_add_is_attributed_after_reconnect(monkeypatch) -> None:
         proxy.player = {"player_id": "p1"}
         assert (await proxy.perform(guest, "add_to_queue", params)).status == "device_queue_limit"
         assert (await proxy.perform(other, "add_to_queue", params)).applied
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("pending", "applied"), [(False, True), (True, False)])
+def test_queue_read_failure_does_not_block_add_with_no_pending_items(issue_access, pending, applied) -> None:
+    async def scenario():
+        _, device_id, _ = issue_access()
+        proxy, stub = make_proxy()
+        proxy._select_player(proxy.player)
+        if pending:
+            stub.items.append({"queue_item_id": "old"})
+        reads = 0
+        original_request = stub.request
+
+        async def request(command, args=None, timeout=None):
+            nonlocal reads
+            if command == MA_COMMANDS["queue"]:
+                reads += 1
+                if reads == 2:
+                    raise MusicAssistantError("confirmation read failed")
+            if command == MA_COMMANDS["play_media"]:
+                stub.items.append({"queue_item_id": "new", "uri": args["media"]})
+                return None
+            return await original_request(command, args, timeout)
+
+        stub.request = request
+        params = VALID_PARAMS["add_to_queue"]
+        guest = {**device("queue_add", "queue_visibility"), "device_id": device_id}
+        proxy._remember_offers(device_id, {params["result_id"]: "library://track/1"})
+
+        assert (await proxy.perform(guest, "add_to_queue", params)).applied is applied
+        await proxy._on_event({"event": "queue_items_updated", "object_id": "p1"})
+        rows = proxy.get_queue(guest)["items"]
+        assert [row["queue_item_id"] for row in rows] == (["new"] if applied else ["old"])
+        assert all("marker" not in row for row in rows)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("tracks", "inserted", "expected"), [
+    (["1"], ["1"], {"new-0"}),
+    (["1", "2", "1"], ["2", "3", "1", "1"], {"new-0", "new-2", "new-3"}),
+    (["1", "1"], ["1", "1", "1"], set()),
+    (["1", "2"], ["1", "3"], set()),
+    (["1"], ["1", None], set()),
+])
+def test_queue_markers_match_new_item_ids_and_requested_media(
+    issue_access, tracks, inserted, expected,
+) -> None:
+    async def scenario():
+        _, device_id, _ = issue_access()
+        proxy, stub = make_proxy()
+        guest = {**device("queue_add", "queue_visibility"), "device_id": device_id}
+        stub.items = [{"queue_item_id": "old", "uri": "library://track/1", "name": "Same title"}]
+        original_request = stub.request
+
+        async def request(command, args=None, timeout=None):
+            if command == MA_COMMANDS["playlist_tracks"]:
+                return [{"uri": f"library://track/{track}"} for track in tracks]
+            if command == MA_COMMANDS["play_media"]:
+                stub.items += [
+                    {"queue_item_id": f"new-{i}", "name": "Same title",
+                     "media_item": {"uri": f"library://track/{item}"} if item else None}
+                    for i, item in enumerate(inserted)
+                ]
+                return None
+            return await original_request(command, args, timeout)
+
+        stub.request = request
+        params = VALID_PARAMS["add_to_queue"]
+        uri = "library://track/1" if len(tracks) == 1 else "library://playlist/7"
+        proxy._remember_offers(device_id, {params["result_id"]: uri})
+
+        async def marked_items():
+            await proxy._on_event({"event": "queue_items_updated", "object_id": "p1"})
+            return {item["queue_item_id"]: item["marker"] for item in proxy.get_queue(guest)["items"]
+                    if "marker" in item}
+
+        assert await marked_items() == {}
+        assert (await proxy.perform(guest, "add_to_queue", params)).applied
+        marker = {"color_id": 0, "mark_id": 0}
+        assert await marked_items() == dict.fromkeys(expected, marker)
+        if expected:
+            stub.items.reverse()
+            assert await marked_items() == dict.fromkeys(expected, marker)
+            with core.connect() as db:
+                db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+            issue_access()  # Reuses the freed slot but must not inherit the queue association.
+            assert proxy.get_queue(guest)["items"]
+            assert all("marker" not in item for item in proxy.get_queue(guest)["items"])
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [
+    "rejection", "timeout", "post-read", "inconsistent", "reset", "removed-item", "changed-queue",
+])
+def test_queue_markers_are_not_guessed_after_failure_or_reset(issue_access, failure) -> None:
+    async def scenario():
+        _, device_id, _ = issue_access()
+        proxy, stub = make_proxy()
+        guest = {**device("queue_add", "queue_visibility"), "device_id": device_id}
+        original_request = stub.request
+        fail_read = False
+        revision = 0
+        selected = "p1"
+
+        async def request(command, args=None, timeout=None):
+            nonlocal fail_read, revision
+            if command == MA_COMMANDS["players"]:
+                return [{"player_id": selected}]
+            if command == MA_COMMANDS["queue"] and selected == "p2":
+                raise MusicAssistantError("new queue state unavailable")
+            if command == MA_COMMANDS["play_media"]:
+                stub.items.append({"queue_item_id": "new", "uri": "library://track/1"})
+                if failure == "rejection":
+                    raise MusicAssistantCommandRejected("rejected")
+                if failure == "timeout":
+                    raise MusicAssistantError("timed out")
+                fail_read = failure == "post-read"
+                return None
+            if command == MA_COMMANDS["queue"] and fail_read:
+                fail_read = False
+                raise MusicAssistantError("post-write read failed")
+            reply = await original_request(command, args, timeout)
+            if command == MA_COMMANDS["queue_items"] and failure == "inconsistent" and stub.items:
+                revision += 1
+            if command == MA_COMMANDS["queue"]:
+                reply["items_last_updated"] = revision
+            return reply
+
+        stub.request = request
+        event = {"event": "queue_items_updated", "object_id": "p1"}
+        await proxy._on_event(event)
+        params = VALID_PARAMS["add_to_queue"]
+        proxy._remember_offers(device_id, {params["result_id"]: "library://track/1"})
+        result = await proxy.perform(guest, "add_to_queue", params)
+        assert result.applied is (failure not in {"rejection", "timeout"})
+        if failure in ("reset", "removed-item", "changed-queue"):
+            await proxy._on_event(event)
+            assert proxy.get_queue(guest)["items"][0]["marker"] == {"color_id": 0, "mark_id": 0}
+        if failure == "reset":
+            await proxy._on_event({"event": "player_removed", "object_id": "p1"})
+            await proxy._on_event({"event": "player_added", "data": {"player_id": "p2"}})
+            assert "marker" not in proxy.get_queue(guest)["items"][0]
+            await proxy._on_event({"event": "player_removed", "object_id": "p2"})
+            await proxy._on_event({"event": "player_added", "data": {"player_id": "p1"}})
+        if failure == "removed-item":
+            removed = stub.items.pop()
+            await proxy._on_event(event)
+            assert proxy.get_queue(guest)["items"] == []
+            stub.items.append(removed)
+        if failure == "changed-queue":
+            selected = "p2"
+            await proxy._resync()
+            selected = "p1"
+            await proxy._resync()
+        stub.request = original_request
+        await proxy._on_event(event)
+        assert [item["queue_item_id"] for item in proxy.get_queue(guest)["items"]] == ["new"]
+        assert "marker" not in proxy.get_queue(guest)["items"][0]
 
     asyncio.run(scenario())
 

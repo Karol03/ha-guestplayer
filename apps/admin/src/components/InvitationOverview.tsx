@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import type { AdminDevice } from "@guestplayer/shared";
+import { MARKER_COLORS, USER_MARKS, UserMark, type AdminDevice } from "@guestplayer/shared";
 import type { AdminOverview } from "../services/useAdminOverview";
+import { MAX_INVITATION_GROUPS } from "../invitationLimits";
 import { AdminIcon } from "./AdminDialog";
 import { actionLabels, DeviceSummary, type AdminAction } from "./AdminItemDetails";
 import { formatValidity, groupInvitations, invitationAction, invitationStatus } from "./invitationOverviewModel";
@@ -16,6 +17,7 @@ function DeviceTiles({ devices, onDevice, disableInactive = false }: {
         <button type="button" className="device-tile" key={device.id} disabled={disableInactive && !device.active}
           onClick={() => onDevice(device.id)}>
           <DeviceSummary device={device} />
+          <UserMark marker={device.marker} />
         </button>
       ))}
     </div>
@@ -40,6 +42,8 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
   children?: ReactNode;
 }) {
   const { groups, unmatched } = data ? groupInvitations(data) : { groups: [], unmatched: [] };
+  const usedMarkers = data?.devices.filter(device => device.marker).length ?? 0;
+  const markerCapacity = MARKER_COLORS.length * USER_MARKS.length;
   return (
     <section aria-labelledby="invitation-overview">
       <h2 className="overview-heading" id="invitation-overview">Invitations</h2>
@@ -49,6 +53,12 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
         <button type="button" className="action-button" onClick={onRetry}>Retry</button>
       </div>}
       {partial && <p className="overview-feedback">Only confirmed new invitations are shown until the overview loads.</p>}
+      {data && !partial && <p className="overview-feedback">
+        Invitation groups: {groups.length} / {MAX_INVITATION_GROUPS}.{" "}
+        Token markers: {usedMarkers} / {markerCapacity}.
+        {groups.length >= MAX_INVITATION_GROUPS && " Remove an invitation before creating another."}
+        {usedMarkers >= markerCapacity && " New devices cannot join until a token record is permanently removed."}
+      </p>}
       {data && !error && !loading && groups.length === 0 && <p className="overview-feedback">No invitations are available.</p>}
       <div className="invitation-grid">
         {groups.map(({ invitation, devices }) => {

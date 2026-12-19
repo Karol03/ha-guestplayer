@@ -82,6 +82,11 @@ test("preserves Polish text through real HTTP search and live WebSocket updates"
   ]));
   await expect(queue.getByText(queuedTitle, { exact: true })).toBeVisible();
   await expect(queue.getByText(artist, { exact: true })).toBeVisible();
+  const mark = queue.getByRole("listitem").filter({ hasText: queuedTitle }).locator("svg.user-mark");
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveCSS("width", "32px");
+  await expect(mark).toHaveCSS("height", "24px");
+  await expect(mark.locator("path")).toHaveCSS("fill", "none");
 });
 
 test("categorizes real search results and adds a playlist without another search", async ({ context, page, baseURL }) => {

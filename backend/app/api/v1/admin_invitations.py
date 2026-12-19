@@ -5,11 +5,16 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.admin import admin_access
 from app.core import connect
 from app.services.fast_invitations import create_fast_invitation
+from app.services.invitation_limits import (
+    MAX_DEVICES_PER_INVITATION,
+    MIN_DEVICES_PER_INVITATION,
+    report_invitation_allowance_range,
+)
 from app.services.invitations import (
     PRIVILEGES,
     Privilege,
@@ -28,8 +33,10 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin-invitations"])
 class InvitationCreateRequest(BaseModel):
     start_at: datetime
     end_at: datetime
-    usage_limit: int = Field(ge=1, le=16)
+    usage_limit: int = Field(ge=MIN_DEVICES_PER_INVITATION, le=MAX_DEVICES_PER_INVITATION)
     privileges: list[Privilege] = Field(default_factory=list)
+
+    _report_usage_limit = field_validator("usage_limit", mode="wrap")(report_invitation_allowance_range)
 
 
 class FastInvitationCreateRequest(BaseModel):
@@ -71,7 +78,8 @@ def post_invitation(payload: InvitationCreateRequest) -> dict:
     public_url = invitation_public_url()
     current = datetime.now(UTC)
     try:
-        with connect() as db:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             invitation, token = create_invitation(
                 db,
                 payload.start_at,

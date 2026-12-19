@@ -5,6 +5,7 @@ import type {
   InvitationCreateResponse,
 } from "@guestplayer/shared";
 import { buildInvitationUrl } from "../services/invitationUrl";
+import { MAX_DEVICES_PER_INVITATION } from "../invitationLimits";
 import { renderInvitationQr } from "../services/invitationQr";
 import { privilegeLabels } from "./invitationOverviewModel";
 
@@ -83,8 +84,8 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
       return;
     }
     const limit = Number(usageLimit);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 16) {
-      setError("Usage limit must be between 1 and 16.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_DEVICES_PER_INVITATION) {
+      setError(`Usage limit must be between 1 and ${MAX_DEVICES_PER_INVITATION}.`);
       return;
     }
     if (selected.length === 0) {
@@ -133,7 +134,7 @@ export function InvitationGenerator({ onGenerate }: InvitationGeneratorProps) {
       <div className="form-grid">
         <label>Start date<input type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} required disabled={busy} /></label>
         <label>End date<input type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} required disabled={busy} /></label>
-        <label>Usage limit<input type="number" min="1" max="16" value={usageLimit} onChange={(event) => setUsageLimit(event.target.value)} required disabled={busy} /></label>
+        <label>Usage limit<input type="number" min="1" max={MAX_DEVICES_PER_INVITATION} value={usageLimit} onChange={(event) => setUsageLimit(event.target.value)} required disabled={busy} /></label>
       </div>
       <fieldset disabled={busy}>
         <legend>Privileges</legend>

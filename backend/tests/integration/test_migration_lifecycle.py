@@ -92,18 +92,51 @@ def test_dashboard_delay_upgrade_initializes_only_when_enabled(tmp_path, monkeyp
 
 def test_migration_0004_keeps_legacy_devices_without_token(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
-    core.run_migrations()
-    with core.connect() as db:
-        db.execute("DROP INDEX idx_devices_token_hash")
-        for column in ("token_hash", "token_issued_at", "last_seen_at", "device_summary"):
-            db.execute(f"ALTER TABLE devices DROP COLUMN {column}")
-        db.execute("INSERT INTO devices(id,name,key,active,created_at) VALUES('d','Old','k',1,'now')")
-        db.execute("UPDATE schema_version SET version=3")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:3])
+        core.run_migrations()
+        with core.connect() as db:
+            db.execute("INSERT INTO devices(id,name,key,active,created_at) VALUES('d','Old','k',1,'now')")
 
     core.run_migrations()
     with core.connect() as db:
         row = db.execute("SELECT name, token_hash FROM devices WHERE id='d'").fetchone()
         assert (row["name"], row["token_hash"]) == ("Old", None)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_marker_upgrade_preserves_legacy_data(tmp_path, monkeypatch, overflow) -> None:
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "guestplayer.sqlite3")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(core, "MIGRATIONS", core.MIGRATIONS[:14])
+        core.run_migrations()
+    with core.connect() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        invitation, _ = create_invitation_row(db, ["volume"])
+        rows = [("a", invitation, 1, "token-a"), ("b", "missing", 0, "token-b"), ("c", None, 0, None)]
+        if overflow:
+            rows.extend((f"x{i}", None, 0, f"token-{i}") for i in range(511))
+        db.executemany(
+            "INSERT INTO devices(id,name,key,created_at,invitation_id,active,token_hash) "
+            "VALUES(?1,?1,?1,'now',?2,?3,?4)", rows,
+        )
+    if overflow:
+        with pytest.raises(RuntimeError, match=r"513.*512"):
+            core.run_migrations()
+        with core.connect() as db:
+            assert db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 514
+            assert "marker_slot" not in {row[1] for row in db.execute("PRAGMA table_info(devices)")}
+        assert core.schema_version() == 14
+        return
+    core.run_migrations()
+    with core.connect() as db:
+        assert [tuple(row) for row in db.execute(
+            "SELECT id, invitation_id, active, token_hash, marker_slot FROM devices ORDER BY id"
+        )] == [("a", invitation, 1, "token-a", 0), ("b", "missing", 0, "token-b", 1), ("c", None, 0, None, None)]
+        assert [row["table"] for row in db.execute("PRAGMA foreign_key_check")] == ["devices"]
+        assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert db.execute("SELECT privilege FROM invitation_privileges WHERE invitation_id=?", (invitation,)).fetchone()[0] == "volume"
+        db.execute("UPDATE invitations SET usage_limit=32 WHERE id=?", (invitation,))
 
 
 def test_migration_0005_widens_a_legacy_privilege_check(tmp_path: Path, monkeypatch) -> None:

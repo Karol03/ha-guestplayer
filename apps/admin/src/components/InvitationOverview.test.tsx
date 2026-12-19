@@ -46,6 +46,29 @@ test("groups every device by invitation and displays recorded usage and local st
   expect(within(screen.getByRole("region", { name: "Devices without a matching invitation" })).getByRole("button", { name: /Legacy device/ })).toBeEnabled();
 });
 
+test("shows distinct stable marks on same-name devices including unmatched records", () => {
+  const data = {
+    invitations: [invitation],
+    devices: [
+      { ...device, marker: { color_id: 0, mark_id: 0 } },
+      { ...device, id: "unmatched", invitation_id: null, active: false, marker: { color_id: 1, mark_id: 16 } },
+      { ...device, id: "tokenless", marker: null },
+    ],
+  };
+  const overview = <InvitationOverview data={data} loading={false} error="" onRetry={vi.fn()}
+    onPermissions={vi.fn()} onInvitationAction={vi.fn()} onDevice={vi.fn()} now={now} />;
+  const { container, rerender } = render(overview);
+  const getMarks = () => Array.from(container.querySelectorAll("svg.user-mark"));
+  const [first, second] = getMarks();
+  expect(getMarks()).toHaveLength(2);
+  expect(first).toHaveAttribute("width", "32");
+  expect(second).toHaveAttribute("height", "24");
+  expect(second.querySelector("path")).toHaveAttribute("stroke-width", "8");
+  expect(second.querySelector("path")).toHaveAttribute("color", "#442366");
+  rerender(overview);
+  expect(getMarks().map(mark => mark.outerHTML)).toEqual([first.outerHTML, second.outerHTML]);
+});
+
 test("distinguishes dashboard invitations without replacing their status or actions", () => {
   const onPermissions = vi.fn();
   render(<InvitationOverview data={{

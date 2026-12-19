@@ -208,6 +208,20 @@ it("clears the previous result on a fresh click and never replays an ambiguous P
   expect(callWS.mock.calls.filter(([message]) => message.type === "supervisor/ingress/session")).toHaveLength(2);
 });
 
+it("reports the group limit without retaining an earlier link or QR", async () => {
+  const { root, button, textbox, request } = setup();
+  button().click();
+  await waitFor(() => expect(textbox()?.value).toBe(link("fake-first")));
+  await waitFor(() => expect(button().disabled).toBe(false));
+  request.mockResolvedValueOnce(new Response(JSON.stringify({
+    error: { code: "invitation_group_limit" },
+  }), { status: 409 }));
+  button().click();
+  await waitFor(() => expect(getByRole(root, "status").textContent).toMatch(/16 invitation groups/i));
+  expect(textbox()).toBeNull();
+  expect(root.querySelector("img")).toBeNull();
+});
+
 it("renders exactly the new link and retains it when QR rendering rejects", async () => {
   const render = vi.spyOn(qr, "renderInvitationQr");
   const { root, button, textbox, request } = setup();

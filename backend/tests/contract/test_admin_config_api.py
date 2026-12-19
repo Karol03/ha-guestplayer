@@ -123,7 +123,7 @@ def test_fast_preset_round_trip_and_atomic_partial_updates(tmp_path, monkeypatch
             {"enabled": True, "settings": None},
             {"enabled": True, "settings": {**settings, "lifetime_minutes": 525601}},
             {"enabled": True, "settings": {**settings, "lifetime_minutes": 0}},
-            {"enabled": True, "settings": {**settings, "usage_limit": 17}},
+            {"enabled": True, "settings": {**settings, "usage_limit": 33}},
             {"enabled": True, "settings": {**settings, "privileges": []}},
             {"enabled": True, "settings": {**settings, "privileges": ["admin"]}},
         ):

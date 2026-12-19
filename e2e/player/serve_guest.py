@@ -31,7 +31,7 @@ class PlayerMusicAssistant(FakeMusicAssistant):
 
     def _make_added_item(self, uri: str) -> dict:
         if uri == URI:
-            return {"queue_item_id": QUEUE_ITEM_ID, "name": "Gęślą przez Łódź",
+            return {"queue_item_id": QUEUE_ITEM_ID, "name": "Gęślą przez Łódź", "uri": uri,
                     "media_item": {"artists": [ARTIST]}}
         item = super()._make_added_item(uri)
         if uri == ARTWORK_TRACK_URI:

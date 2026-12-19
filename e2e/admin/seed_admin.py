@@ -60,8 +60,8 @@ with main.connect() as db:
     now_iso = now.isoformat()
     db.executemany(
         "INSERT INTO devices(id, name, key, invitation_id, active, created_at, deactivated_at, "
-        "token_hash, token_issued_at) VALUES(?,?,?,?,?,?,?,?,?)",
-        [
+        "token_hash, token_issued_at, marker_slot) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        [(*row, slot) for slot, row in enumerate([
             (str(uuid4()), "E2E Active Device", "e2e-active-device-key", "e2e-active", 1, now_iso, None,
              hash_token("A" * 86), now_iso),
             (str(uuid4()), "E2E Player Volume Device", "e2e-player-volume-device-key", "e2e-active", 1,
@@ -74,5 +74,5 @@ with main.connect() as db:
                device_token_hash(f"{invitation_id}-device-token"), now_iso) for invitation_id in privilege_sets],
             (str(uuid4()), "E2E Inactive Device", "e2e-inactive-device-key", "e2e-active", 0, now_iso, now_iso,
              device_token_hash("e2e-inactive-device-token"), now_iso),
-        ],
+        ])],
     )

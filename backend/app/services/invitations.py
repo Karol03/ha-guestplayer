@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from pydantic import AnyHttpUrl
 
 from app.services.access_tokens import hash_token
+from app.services.invitation_limits import MAX_INVITATION_GROUPS, marker_coordinates
 
 Privilege = Literal[
     "playback_control",
@@ -75,17 +76,18 @@ def _privileges(db, invitation_id: str) -> list[str]:
 
 def list_devices(db) -> list[dict[str, Any]]:
     rows = db.execute(
-        "SELECT id, name, key, invitation_id, active, created_at, deactivated_at, device_summary "
+        "SELECT id, name, key, invitation_id, active, created_at, deactivated_at, device_summary, marker_slot "
         "FROM devices ORDER BY name, id"
     ).fetchall()
-    return [
-        {
-            **dict(row),
-            "active": bool(row["active"]),
-            "device_summary": json.loads(row["device_summary"]) if row["device_summary"] is not None else None,
-        }
-        for row in rows
-    ]
+    devices = []
+    for row in rows:
+        device = dict(row)
+        device["marker"] = marker_coordinates(device.pop("marker_slot"))
+        device["active"] = bool(device["active"])
+        if device["device_summary"] is not None:
+            device["device_summary"] = json.loads(device["device_summary"])
+        devices.append(device)
+    return devices
 
 
 def deactivate_device(db, device_id: str) -> dict[str, str]:
@@ -180,6 +182,12 @@ def create_invitation(db, start_at: datetime, end_at: datetime, usage_limit: int
     unknown = sorted(set(privileges) - set(PRIVILEGES))
     if unknown:
         raise HTTPException(422, detail={"message": "unknown privilege", "privileges": unknown})
+
+    if db.execute("SELECT COUNT(*) FROM invitations").fetchone()[0] >= MAX_INVITATION_GROUPS:
+        raise HTTPException(409, detail={
+            "code": "invitation_group_limit",
+            "message": f"The limit of {MAX_INVITATION_GROUPS} invitation groups was reached. Remove an invitation first.",
+        })
 
     invitation_id = str(uuid4())
     token = base64.b64encode(secrets.token_bytes(64)).decode("ascii")

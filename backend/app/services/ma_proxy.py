@@ -7,13 +7,15 @@ import logging
 import math
 import re
 import secrets
+import sqlite3
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.auth.session import has_privilege
+from app.services.access_tokens import retained_device_markers
 from app.services.music_assistant import (
     MA_COMMANDS,
     STATUS_CONNECTED,
@@ -120,6 +122,40 @@ class QueueAdmission:
                 self.owners.setdefault(item_id, device_id)
             self.completed = None
 
+
+@dataclass(frozen=True)
+class PendingQueue:
+    state: dict[str, Any]
+    items: dict[str, dict[str, Any]]
+    confirmed: bool = True
+
+    @property
+    def empty(self) -> bool:
+        return self.state["items"] == 0
+
+    def matched_add(self, after: PendingQueue, media: list[str]) -> set[str]:
+        # A backwards seek can bring old tracks into the pending window.
+        if not self.confirmed or _queue_items_key(self.state)[0] > _queue_items_key(after.state)[0]:
+            return set()
+        requested = Counter(media)
+        candidates = {}
+        for item_id in after.items.keys() - self.items.keys():
+            item = after.items[item_id]
+            media_item = item.get("media_item")
+            uri = media_item.get("uri") if isinstance(media_item, dict) else None
+            if uri is None:
+                uri = item.get("uri")
+            if not isinstance(uri, str) or not is_library_uri(uri):
+                return set()
+            if uri in requested:
+                candidates[item_id] = uri
+        return set(candidates) if Counter(candidates.values()) == requested else set()
+
+
+@dataclass
+class QueueAttribution:
+    queue_id: str | None = None
+    devices: dict[str, str] = field(default_factory=dict)
 
 
 def validate_params(action: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -269,6 +305,7 @@ class MusicAssistantProxy:
         self.queue_items: list[dict[str, Any]] = []
         self._cached_items_key = _queue_items_key(self.queue_state)
         self._queue_admissions: dict[str, QueueAdmission] = {}
+        self._queue_attribution = QueueAttribution()
         self.position_at: float = 0.0
         self.subscribers: list[Subscriber] = []
         # device id -> {uri: monotonic time search returned it}
@@ -303,9 +340,8 @@ class MusicAssistantProxy:
 
     def _reset_state(self) -> None:
         self.player = None
-        self.queue_state = {}
-        self.queue_items = []
-        self._cached_items_key = _queue_items_key(self.queue_state)
+        self._queue_attribution = QueueAttribution()
+        self._set_queue({}, [])
 
     @property
     def status(self) -> str:
@@ -329,6 +365,12 @@ class MusicAssistantProxy:
     def _accepts_player(self, data: dict[str, Any]) -> bool:
         preferred = self._preferred_player_id()
         return not preferred or data.get("player_id") == preferred
+
+    def _select_player(self, player: dict[str, Any] | None) -> None:
+        queue_id = player["player_id"] if player else None
+        if queue_id != self._queue_attribution.queue_id:
+            self._queue_attribution = QueueAttribution(queue_id)
+        self.player = player
 
     # state sync
     async def _resync_after_overflow(self) -> None:
@@ -356,11 +398,11 @@ class MusicAssistantProxy:
                 player.get("group_volume"), len(player.get("group_members") or []))
         if require_full_queue:
             queue_state, queue_items = await self._read_queue(player)
-            self.player = player
+            self._select_player(player)
             self._set_queue(queue_state, queue_items)
             self.position_at = time.time()
         else:
-            self.player = player
+            self._select_player(player)
             await self._refresh_queue()
         await self._publish()
         self._report_health()
@@ -381,6 +423,15 @@ class MusicAssistantProxy:
     def _set_queue(self, state: dict[str, Any], items: list[dict[str, Any]]) -> None:
         self.queue_state, self.queue_items = state, items
         self._cached_items_key = _queue_items_key(state)
+        queue_id = state.get("queue_id")
+        if queue_id != self._queue_attribution.queue_id:
+            self._queue_attribution = QueueAttribution(queue_id)
+        elif self._queue_attribution.devices:
+            visible_ids = {item_id for item in items if isinstance(item_id := item.get("queue_item_id"), str)}
+            self._queue_attribution.devices = {
+                item_id: device_id for item_id, device_id in self._queue_attribution.devices.items()
+                if item_id in visible_ids
+            }
 
     async def _refresh_queue(self) -> None:
         try:
@@ -395,11 +446,11 @@ class MusicAssistantProxy:
         key = _queue_items_key(state)
         if items_changed or key != self._cached_items_key:
             try:
-                self.queue_items = await self._read_queue_items(state["queue_id"], state)
+                items = await self._read_queue_items(state["queue_id"], state)
             except MusicAssistantError:
                 pass
             else:
-                self._cached_items_key = key
+                self._set_queue(state, items)
         self.queue_state = state
         self.position_at = time.time()
 
@@ -408,7 +459,7 @@ class MusicAssistantProxy:
         if event in ("player_updated", "player_added") and isinstance(data, dict):
             if self.player is None:
                 if data.get("available", True) and self._accepts_player(data):
-                    self.player = data
+                    self._select_player(data)
                     await self._refresh_queue()
             elif data.get("player_id") == self.player.get("player_id"):
                 if data.get("available", True):
@@ -491,10 +542,33 @@ class MusicAssistantProxy:
     def _upcoming_items(self) -> list[dict[str, Any]]:
         return self.queue_items if self._cached_items_key == _queue_items_key(self.queue_state) else []
 
-    def _queue_view(self) -> list[dict[str, Any]]:
-        return [map_queue_item(item, index) for index, item in enumerate(self._upcoming_items())]
+    def _queue_view(self, *, prune_removed: bool = False) -> list[dict[str, Any]]:
+        rows = [map_queue_item(item, index) for index, item in enumerate(self._upcoming_items())]
+        attribution = self._queue_attribution
+        if not (self.player and self.player["player_id"] == self.queue_state.get("queue_id")
+                == attribution.queue_id and attribution.devices):
+            return rows
+        devices = {row["queue_item_id"]: device_id for row in rows
+                   if (device_id := attribution.devices.get(row["queue_item_id"])) is not None}
+        try:
+            markers = retained_device_markers(set(devices.values()))
+        except sqlite3.Error:
+            logger.warning("could not load queue device markers")
+            return rows
+        for row in rows:
+            item_id = row["queue_item_id"]
+            if (device_id := devices.get(item_id)) is not None:
+                if (marker := markers.get(device_id)) is not None:
+                    row["marker"] = marker
+                elif prune_removed:
+                    attribution.devices.pop(item_id, None)
+        return rows
 
     def state_view(self, device: dict[str, Any] | None) -> dict[str, Any]:
+        return self._state_view(device, self._queue_view)
+
+    def _state_view(self, device: dict[str, Any] | None,
+                    queue_view: Callable[[], list[dict[str, Any]]]) -> dict[str, Any]:
         connection = {"status": self.status, "last_synced_at": self.client.last_synced_at}
         if device is None or self.status == STATUS_UNCONFIGURED:
             return {"connection": connection, "player": None, "track": None, "queue": []}
@@ -502,7 +576,7 @@ class MusicAssistantProxy:
             "connection": connection,
             "player": self._player_view(),
             "track": self._track(),
-            "queue": self._queue_view() if has_privilege(device, "queue_visibility") else [],
+            "queue": queue_view() if has_privilege(device, "queue_visibility") else [],
         }
 
     # fan-out
@@ -519,10 +593,26 @@ class MusicAssistantProxy:
     def snapshot_for(self, subscriber: Subscriber) -> None:
         subscriber.sink({"type": "state", **self.state_view(subscriber.get_device())})
 
-    async def _publish(self) -> None:
+    async def refresh_queue_markers(self) -> None:
+        devices = self._queue_attribution.devices
+        if not devices or not any(has_privilege(s.get_device(), "queue_visibility") for s in self.subscribers):
+            return
+        # Ordinary reads omit removed markers without consuming the change before fan-out.
+        previous_count = len(devices)
+        queue = self._queue_view(prune_removed=True)
+        if len(devices) != previous_count:
+            await self._publish(queue=queue)
+
+    async def _publish(self, *, queue: list[dict[str, Any]] | None = None) -> None:
+        def queue_view() -> list[dict[str, Any]]:
+            nonlocal queue
+            if queue is None:
+                queue = self._queue_view()
+            return queue
+
         for subscriber in list(self.subscribers):
             try:
-                self.snapshot_for(subscriber)
+                subscriber.sink({"type": "state", **self._state_view(subscriber.get_device(), queue_view)})
             except Exception as exc:  # noqa: BLE001 - one bad client must not affect the others
                 logger.warning("failed to publish state to a client: %s", type(exc).__name__)
 
@@ -632,7 +722,9 @@ class MusicAssistantProxy:
             uris.append(track_uri)
         return uris
 
-    async def _pending_queue_ids(self, queue_id: str) -> tuple[set[str], bool] | None:
+    async def _pending_queue_snapshot(
+        self, queue_id: str, *, allow_unconfirmed_empty: bool = False,
+    ) -> PendingQueue | None:
         args = {"queue_id": queue_id}
         state = await self.client.request(MA_COMMANDS["queue"], args)
         if not isinstance(state, dict) or state.get("queue_id") != queue_id:
@@ -646,21 +738,26 @@ class MusicAssistantProxy:
         count = total - offset
         if count > MAX_PENDING_QUEUE_ITEMS:
             return None
-        if not count:
-            return set(), total == 0
-        items = await self.client.request(MA_COMMANDS["queue_items"], {
+        items = [] if not count else await self.client.request(MA_COMMANDS["queue_items"], {
             **args, "limit": MAX_PENDING_QUEUE_ITEMS + 1, "offset": offset,
         })
-        latest = await self.client.request(MA_COMMANDS["queue"], args)
+        try:
+            latest = await self.client.request(MA_COMMANDS["queue"], args)
+        except MusicAssistantError:
+            # The first read suffices for empty-window admission, but not for attribution.
+            if allow_unconfirmed_empty and count == 0:
+                return PendingQueue(state, {}, confirmed=False)
+            raise
         if (not isinstance(latest, dict) or latest.get("queue_id") != queue_id
-                or latest.get("items") != total or _queue_items_key(latest) != (offset, revision)
+                or latest.get("items") != total or latest.get("current_index") != index
+                or _queue_items_key(latest) != (offset, revision)
                 or not isinstance(items, list) or len(items) != count):
             raise MusicAssistantError("queue changed during admission check")
-        ids = {item["queue_item_id"] for item in items if isinstance(item, dict)
-               and isinstance(item.get("queue_item_id"), str) and item["queue_item_id"]}
-        if len(ids) != count:
+        by_id = {item["queue_item_id"]: item for item in items if isinstance(item, dict)
+                 and isinstance(item.get("queue_item_id"), str) and item["queue_item_id"]}
+        if len(by_id) != count:
             raise MusicAssistantError("missing or duplicate queue item IDs")
-        return ids, False
+        return PendingQueue(latest, by_id)
 
     async def _add_to_queue(self, device_id: str, uri: str, mode: str) -> ActionResult:
         queue_id = self.player["player_id"]
@@ -669,11 +766,12 @@ class MusicAssistantProxy:
             return media
         admission = self._queue_admissions.setdefault(queue_id, QueueAdmission())
         async with admission.lock:
-            snapshot = await self._pending_queue_ids(queue_id)
+            attribution = self._queue_attribution
+            snapshot = await self._pending_queue_snapshot(queue_id, allow_unconfirmed_empty=True)
             if snapshot is None:
                 return QUEUE_FULL
-            pending, empty = snapshot
-            admission.reconcile(pending, empty=empty)
+            pending = set(snapshot.items)
+            admission.reconcile(pending, empty=snapshot.empty)
             count = len(media)
             if len(pending) + sum(admission.uncertain.values()) + count > MAX_PENDING_QUEUE_ITEMS:
                 return QUEUE_FULL
@@ -695,14 +793,36 @@ class MusicAssistantProxy:
                 self._settle_add(admission, device_id, reserved, pending)
                 raise
             self._settle_add(admission, device_id, reserved, pending)
+            cached = self.queue_state
             try:
-                updated = await self._pending_queue_ids(queue_id)
+                updated = await self._pending_queue_snapshot(queue_id)
             except MusicAssistantError:
                 logger.info("queue add acknowledged; deferring queue reconciliation")
             else:
                 if updated is not None:
-                    admission.reconcile(updated[0], empty=updated[1])
+                    admission.reconcile(set(updated.items), empty=updated.empty)
+                    if (attribution.queue_id == queue_id
+                            and self._record_add_markers(attribution, cached, device_id, snapshot, updated, media)):
+                        await self._publish()
         return ActionResult(True)
+
+    def _record_add_markers(self, attribution: QueueAttribution, cached: dict[str, Any],
+                            device_id: str, before: PendingQueue, after: PendingQueue, media: list[str]) -> bool:
+        if attribution is not self._queue_attribution or attribution.queue_id != after.state["queue_id"]:
+            return False
+        matched = before.matched_add(after, media)
+        if not matched:
+            return False
+        visible_ids = {item_id for item in self._upcoming_items()
+                       if isinstance(item_id := item.get("queue_item_id"), str)}
+        if not matched <= visible_ids:
+            if self.queue_state is not cached:
+                # Another update observed a different queue page while we were awaiting the read.
+                return False
+            self._set_queue(after.state, list(after.items.values()))
+            self.position_at = time.time()
+        attribution.devices.update(dict.fromkeys(matched, device_id))
+        return True
 
     @staticmethod
     def _settle_add(admission: QueueAdmission, device_id: str, reserved: int, pending: set[str]) -> None:
