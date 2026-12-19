@@ -29,7 +29,7 @@ export interface MaState {
 }
 export interface ActionResult { applied: boolean; status: "ok" | "unavailable" | "error" | "rate_limited"; message?: string }
 
-export const getSession = () => apiClient<{ privileges: Privilege[] }>("/session");
+export const getSession = () => apiClient<{ privileges: Privilege[]; marker?: TokenMarker | null }>("/session");
 export const can = (privileges: Privilege[], privilege: Privilege) => privileges.includes(privilege);
 export const getPlayerState = () => apiClient<MaState>("/player/state");
 export const searchMusic = (q: string) =>

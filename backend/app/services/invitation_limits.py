@@ -1,3 +1,6 @@
+import secrets
+from collections import Counter
+
 from pydantic import ValidationError, ValidatorFunctionWrapHandler
 from pydantic_core import PydanticCustomError
 
@@ -23,8 +26,19 @@ def report_invitation_allowance_range(value: object, handler: ValidatorFunctionW
 
 
 def available_marker_slot(db) -> int | None:
+    """Pick a random free slot among those whose color, then sign, is least used by retained tokens."""
     slots = {row[0] for row in db.execute("SELECT marker_slot FROM devices WHERE marker_slot IS NOT NULL")}
-    return next((slot for slot in range(MARKER_CAPACITY) if slot not in slots), None)
+    free = [slot for slot in range(MARKER_CAPACITY) if slot not in slots]
+    if not free:
+        return None
+    colors = Counter(slot // MARKER_SIGN_COUNT for slot in slots)
+    signs = Counter(slot % MARKER_SIGN_COUNT for slot in slots)
+
+    def usage(slot: int) -> tuple[int, int]:
+        return colors[slot // MARKER_SIGN_COUNT], signs[slot % MARKER_SIGN_COUNT]
+
+    least_used = min(map(usage, free))
+    return secrets.choice([slot for slot in free if usage(slot) == least_used])
 
 
 def marker_coordinates(slot: int | None) -> dict[str, int] | None:

@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 
 from app.core import connect
 from app.services.access_tokens import hash_token
+from app.services.invitation_limits import marker_coordinates
 
 COOKIE_NAME = "gp_access"
 LAST_SEEN_INTERVAL_SECONDS = 60
@@ -20,7 +21,7 @@ def verify_access_token(db, raw_token: str | None) -> dict[str, Any] | None:
     if not raw_token or not public_player_enabled(db):
         return None
     row = db.execute(
-        "SELECT d.id AS device_id, d.last_seen_at AS last_seen_at, "
+        "SELECT d.id AS device_id, d.last_seen_at AS last_seen_at, d.marker_slot AS marker_slot, "
         "CASE WHEN d.device_summary IS NULL THEN d.name ELSE 'Unknown device' END AS name, "
         "i.id AS invitation_id, i.start_at AS start_at, i.end_at AS end_at "
         "FROM devices d JOIN invitations i ON i.id = d.invitation_id "
@@ -45,7 +46,8 @@ def verify_access_token(db, raw_token: str | None) -> dict[str, Any] | None:
     ]
     _touch_last_seen(db, row["device_id"], row["last_seen_at"], current)
     return {"device_id": row["device_id"], "name": row["name"],
-            "invitation_id": row["invitation_id"], "privileges": privileges}
+            "invitation_id": row["invitation_id"], "privileges": privileges,
+            "marker": marker_coordinates(row["marker_slot"])}
 
 
 def public_player_enabled(db) -> bool:

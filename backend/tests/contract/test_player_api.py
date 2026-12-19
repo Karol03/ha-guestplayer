@@ -8,6 +8,7 @@ def test_player_contract(player_headers) -> None:
         assert session.status_code == 200
         assert session.headers["cache-control"] == "private, no-store"
         assert session.json()["device_name"] == "Test browser"
+        assert session.json()["marker"] == {"color_id": 0, "mark_id": 0}
         assert "volume" in session.json()["privileges"]
         for path in ("/api/v1/player/state", "/api/v1/player/queue", "/api/v1/player/search"):
             response = client.get(path, headers=player_headers)

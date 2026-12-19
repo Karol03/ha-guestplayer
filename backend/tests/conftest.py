@@ -14,7 +14,6 @@ from app.services.access_tokens import (
     hash_token,
     redemption_limiter,
 )
-from app.services.invitation_limits import available_marker_slot
 from app.services.invitations import PRIVILEGES
 from fake_music_assistant import FakeMusicAssistant
 
@@ -72,11 +71,13 @@ def issue_access():
             token = generate_token()
             device_id = str(uuid4())
             now = datetime.now(UTC).isoformat()
+            # Sequential slots keep expected markers predictable; redemption picks them at random.
+            slot = db.execute("SELECT COALESCE(MAX(marker_slot), -1) + 1 FROM devices").fetchone()[0]
             db.execute(
                 "INSERT INTO devices(id, name, key, invitation_id, active, created_at, token_hash, "
                 "token_issued_at, marker_slot) VALUES(?,?,?,?,1,?,?,?,?)",
                 (device_id, "Test browser", generate_device_key(), invitation_id, now,
-                 hash_token(token), now, available_marker_slot(db)),
+                 hash_token(token), now, slot),
             )
         return {"Cookie": f"{COOKIE_NAME}={token}", "Origin": "http://testserver"}, device_id, invitation_id
 

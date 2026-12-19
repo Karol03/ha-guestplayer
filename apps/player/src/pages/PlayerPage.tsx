@@ -1,3 +1,4 @@
+import type { TokenMarker } from "@guestplayer/shared";
 import { useEffect, useRef, useState } from "react";
 import { NowPlaying } from "../components/NowPlaying";
 import { PlaybackControls } from "../components/PlaybackControls";
@@ -15,6 +16,7 @@ const isUnauthorized = (error: unknown) => (error as { status?: number })?.statu
 export function PlayerPage() {
   const text = useMessages();
   const [privileges, setPrivileges] = useState<Privilege[]>([]);
+  const [marker, setMarker] = useState<TokenMarker | null>(null);
   const [session, setSession] = useState<"loading" | "ok" | "none">("loading");
   const [ma, setMa] = useState<MaState | null>(null);
   const [socketUp, setSocketUp] = useState(false);
@@ -36,7 +38,7 @@ export function PlayerPage() {
         else setError("refreshFailed");
       });
     };
-    getSession().then(s => { setPrivileges(s.privileges ?? []); setSession("ok"); })
+    getSession().then(s => { setPrivileges(s.privileges ?? []); setMarker(s.marker ?? null); setSession("ok"); })
       .catch(e => { if (isUnauthorized(e)) setAccessEnded(true); setSession("none"); });
     refresh();
     const connection = connectPlayback({
@@ -91,7 +93,7 @@ export function PlayerPage() {
     <NowPlaying state={ma} canSeek={can(privileges, "seek")} disabled={disabled}
       onSeek={position => action("seek", { position_seconds: position })} />
     <PlaybackControls privileges={privileges} player={ma?.player ?? null} disabled={disabled} onAction={action} />
-    {can(privileges, "search") && <SearchAdd canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
+    {can(privileges, "search") && <SearchAdd marker={marker} canAdd={can(privileges, "queue_add")} disabled={disabled} onAction={onAction} />}
     {can(privileges, "queue_visibility")
       ? <QueueView privileges={privileges} queue={ma?.queue ?? []} disabled={disabled} onAction={onAction} />
       : can(privileges, "queue_clear") && <button className="clear-queue" disabled={disabled} onClick={() => onAction("clear_queue")}>{text.clearQueue}</button>}

@@ -100,6 +100,15 @@
 .volume-slider span { min-width: 3.1em; text-align: right; }
 .volume .stop svg { width: 20px; height: 20px; }
 
+.player .greeting {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 24px;
+  font-size: 1.25rem;
+}
+.greeting + .search-row { margin-top: 8px; }
 .search-row { display: flex; margin-top: 24px; border: 2px solid var(--ink); }
 .search-row input[type="search"] { flex: 1; min-width: 0; padding: 0 12px; font-size: max(16px, 1rem); }
 .search-row input::placeholder { color: #534b45; opacity: 1; }

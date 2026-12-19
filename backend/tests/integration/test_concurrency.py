@@ -59,6 +59,16 @@ def test_marker_exhaustion_is_atomic_and_only_removal_releases_slot(make_invitat
                           (invitation_id,)).fetchone()[0] == 0
 
 
+def test_consecutive_tokens_get_distinct_colors_and_signs(make_invitation) -> None:
+    _, token = make_invitation(usage_limit=16)
+    with connect() as db:
+        for _ in range(16):
+            assert redeem_invitation(db, token, DeviceSummary()) is not None
+        slots = [row[0] for row in db.execute("SELECT marker_slot FROM devices")]
+    assert len({slot // 32 for slot in slots}) == 16
+    assert len({slot % 32 for slot in slots}) == 16
+
+
 def test_fast_generation_observes_overlapping_preset_disable(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "fast-preset.sqlite3")
     core.run_migrations()

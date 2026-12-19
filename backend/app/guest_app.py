@@ -126,7 +126,7 @@ def player_access(request: Request) -> dict[str, Any]:
 @app.get("/api/v1/session")
 def session(device: Annotated[dict[str, Any], Depends(player_access)]) -> dict[str, Any]:
     return {"authenticated": True, "device_name": device["name"],
-            "privileges": device["privileges"], "capabilities": ["player"]}
+            "privileges": device["privileges"], "marker": device["marker"], "capabilities": ["player"]}
 
 
 @app.get("/api/v1/health")

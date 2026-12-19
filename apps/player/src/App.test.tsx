@@ -63,6 +63,18 @@ test("keeps the live queue when an older HTTP snapshot arrives later", async () 
   expect(screen.getByLabelText("Queue")).toHaveTextContent("Two");
 });
 
+test.each([["en", "Hey"], ["pl", "Hej"]] as const)("greets the guest with their mark in %s", async (locale, greeting) => {
+  const base = stubApi(["search"]).getMockImplementation()!;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.includes("/session")
+    ? new Response(JSON.stringify({ privileges: ["search"], marker: { color_id: 2, mark_id: 5 } }))
+    : base(url, init)));
+  render(<App initialLocale={locale} />);
+  const line = (await screen.findByText(new RegExp(`^${greeting}`)));
+  expect(line).toHaveTextContent(`${greeting} !`);
+  expect(line.querySelector("svg.user-mark path")).toHaveAttribute("color", "#9C2638");
+  expect(line.compareDocumentPosition(screen.getByRole("searchbox")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("shows the access-ended state when the API answers 401", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
   render(<App />);

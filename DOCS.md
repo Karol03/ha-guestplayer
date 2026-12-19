@@ -42,7 +42,9 @@ Reopening the same registered session does not change this time. Use **Key** to 
 with identical names. Deactivating one device does not free an invitation use.
 
 Each retained device access token has a unique color-and-sign mark across the installation. The
-overview shows the mark without exposing the token. Inactive and unmatched token records still
+mark is picked at random, preferring colors and signs that fewer devices use. Guests who can search
+see their own mark in the greeting above the search box. The overview
+shows the mark without exposing the token. Inactive and unmatched token records still
 reserve their marks. When all 512 marks are assigned, new devices cannot join until a token record
 is permanently removed. Before upgrading an installation with more than 512 retained tokens,
 back it up and use supported invitation removal or cleanup on the previous release to reduce the

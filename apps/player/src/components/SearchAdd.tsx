@@ -1,3 +1,4 @@
+import { UserMark, type TokenMarker } from "@guestplayer/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMessages } from "../localization/LocaleProvider";
 import { searchArtworkUrl, searchMusic } from "../services/playerApi";
@@ -6,6 +7,7 @@ import { PlayerIcon } from "./PlayerIcon";
 import { SongList } from "./SongList";
 
 interface Props {
+  marker: TokenMarker | null;
   canAdd: boolean;
   disabled: boolean;
   onAction: (action: string, params?: Record<string, unknown>) => void;
@@ -50,7 +52,7 @@ function SearchArtwork({ src, source }: { src?: string; source?: ArtworkSource }
   </div>;
 }
 
-export function SearchAdd({ canAdd, disabled, onAction }: Props) {
+export function SearchAdd({ marker, canAdd, disabled, onAction }: Props) {
   const text = useMessages();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category>("songs");
@@ -96,6 +98,7 @@ export function SearchAdd({ canAdd, disabled, onAction }: Props) {
   const hasMatches = results && categories.some(({ bucket }) => results[bucket].length > 0);
 
   return <section aria-label={canAdd ? text.addToQueue : text.searchMusic}>
+    {marker && <p className="greeting">{text.greeting} <UserMark marker={marker} />!</p>}
     <form role="search" className="search-row" onSubmit={event => {
       event.preventDefault();
       submitSearch.current?.();

@@ -11,6 +11,8 @@
 
 On `GET /api/v1/admin/devices`, add `marker: { "color_id": 0, "mark_id": 0 }` for a device with a retained token, or `marker: null` for a legacy device with no token. Both IDs are integers from the [marker catalog](marker-catalog.md). Render the same catalog marker for grouped and unmatched device tiles. Do not expose raw tokens, token hashes, or marker slots in these fields.
 
+`GET /api/v1/session` returns the same `marker` for the requesting device, shown to the guest as a greeting above the search box.
+
 On `GET /api/v1/player/state`, `GET /api/v1/player/queue` and state snapshots on `/api/v1/playback/ws`, add the same optional `marker` object to each attributed queue item. Omit it for an unknown or ambiguously matched item, a missing device record, and after a proxy restart until new additions are matched. Preserve existing queue visibility gating. No originating device ID, name, key, credential or hash is added to guest queue output.
 
 Use the common queue projection across REST and WebSocket. After attribution changes, publish a fresh state snapshot even when Music Assistant sent a queue event before the match completed. External additions, rejected commands, and timeouts must not be assigned a marker by a delayed guess. If a simultaneous external addition is indistinguishable, the marker remains best-effort rather than authoritative.
