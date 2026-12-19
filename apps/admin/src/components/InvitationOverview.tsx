@@ -3,7 +3,7 @@ import { MARKER_COLORS, USER_MARKS, UserMark, type AdminDevice } from "@guestpla
 import type { AdminOverview } from "../services/useAdminOverview";
 import { MAX_INVITATION_GROUPS } from "../invitationLimits";
 import { AdminIcon } from "./AdminDialog";
-import { actionLabels, DeviceSummary, type AdminAction } from "./AdminItemDetails";
+import { actionLabels, actionTone, DeviceSummary, type AdminAction } from "./AdminItemDetails";
 import { formatValidity, groupInvitations, invitationAction, invitationStatus } from "./invitationOverviewModel";
 
 function DeviceTiles({ devices, onDevice, disableInactive = false }: {
@@ -80,7 +80,7 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
                 </span>
                 <button type="button" className="icon-button" aria-label={`Permissions: ${invitation.id}`} title="Permissions"
                   onClick={() => onPermissions(invitation.id)}><AdminIcon name="shield" /></button>
-                {action && <button type="button" className="icon-button danger" disabled={pending}
+                {action && <button type="button" className={`icon-button ${actionTone(action)}`} disabled={pending}
                   aria-label={`${actionLabels[action]}: ${invitation.id}`} title={actionLabels[action]}
                   onClick={() => onInvitationAction(invitation.id, action)}>
                   <AdminIcon name={availableAction === "delete" ? "trash" : "ban"} />

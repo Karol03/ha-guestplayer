@@ -33,6 +33,8 @@ export const actionLabels: Record<AdminAction, string> = {
   "delete-invitation": "Delete invitation",
 };
 
+export const actionTone = (action: AdminAction) => action === "deactivate-invitation" ? "caution" : "danger";
+
 export function AccessConfirmation({ action, target, pending, error, onCancel, onConfirm }: {
   action: AdminAction;
   target: string;
@@ -53,7 +55,7 @@ export function AccessConfirmation({ action, target, pending, error, onCancel, o
     {pending && <p role="status">Saving access change...</p>}
     <div className="dialog-actions">
       <button type="button" className="action-button" onClick={onCancel} disabled={pending}>Cancel</button>
-      <button type="button" className="action-button danger" onClick={onConfirm} disabled={pending}>{actionLabels[action]}</button>
+      <button type="button" className={`action-button ${actionTone(action)}`} onClick={onConfirm} disabled={pending}>{actionLabels[action]}</button>
     </div>
   </>;
 }

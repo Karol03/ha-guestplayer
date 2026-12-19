@@ -399,7 +399,9 @@ test("admin can deactivate and delete a used invitation and directly delete a fu
   await deactivateOpener.click();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(deactivateOpener).toBeFocused();
+  await expect(deactivateOpener).toHaveCSS("background-color", "rgb(255, 231, 119)");
   await deactivateOpener.click();
+  await expect(deactivate).toHaveCSS("background-color", "rgb(255, 231, 119)");
   await deactivate.click();
   await expect(active.getByText("Inactive", { exact: true })).toBeVisible();
   await expect(active.getByRole("button", { name: /E2E Deletion Device/ })).toBeVisible();

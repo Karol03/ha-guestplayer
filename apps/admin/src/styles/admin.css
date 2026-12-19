@@ -14,6 +14,9 @@ body {
   --accent: light-dark(#176b65, #79c9ba);
   --accent-bg: light-dark(#e0f3ee, #213c38);
   --danger: light-dark(#ac383e, #f28a8f);
+  --caution: light-dark(#665000, #ffdb4d);
+  --caution-bg: light-dark(#ffe777, #3d3410);
+  --caution-line: light-dark(#b89300, #a88b1c);
   --warning: light-dark(#805212, #efc181);
   max-width: 1280px;
   min-height: 100vh;
@@ -69,6 +72,11 @@ body {
 }
 .admin :where(.health-button, .icon-button, .action-button):hover:not(:disabled) { background: var(--soft); }
 .admin .primary { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
+.admin .caution, .admin .caution:hover:not(:disabled) {
+  color: var(--caution);
+  background: var(--caution-bg);
+  border-color: var(--caution-line);
+}
 .admin .danger, .admin .error { color: var(--danger); }
 .admin-main { flex: 1; padding: 20px clamp(12px, 4vw, 24px); }
 .admin .overview-heading { font-size: 14px; margin-bottom: 10px; }
