@@ -159,7 +159,7 @@ def create_app(title: str, *, html_csp: str) -> FastAPI:
         response = await call_next(request)
         path = request.scope["path"]
         if path in {"/api/v1/session", "/api/v1/player", "/api/v1/admin"} or path.startswith(
-            ("/api/v1/player/", "/api/v1/admin/"),
+            ("/api/v1/player/", "/api/v1/admin/", "/api/v1/dashboard/"),
         ):
             response.headers["Cache-Control"] = "private, no-store"
         if response.headers.get("content-type", "").partition(";")[0] == "text/html":

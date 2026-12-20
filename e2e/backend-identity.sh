@@ -127,6 +127,9 @@ pid, role, db, restart = sys.argv[1:]
 keys = {entry.split(b"=", 1)[0] for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\\0")}
 assert b"SUPERVISOR_TOKEN" not in keys
 assert (b"GUESTPLAYER_MA_TOKEN" in keys) == (role == "guestplayer")
+assert (b"GUESTPLAYER_DASHBOARD_KEY" in keys) == (role == "guestplayer")
+assert not os.access("/etc/nginx/dashboard_key.conf", os.R_OK)
+assert not os.access("/root", os.X_OK)
 if role == "guestplayer-admin":
     assert not any(key.startswith(b"GUESTPLAYER_MA_") for key in keys)
 assert not os.access("/data/options.json", os.R_OK)
@@ -138,6 +141,8 @@ with sqlite3.connect(db) as connection:
                 ], check=True)
 
             assert status(8000, "/api/v1/admin/health") == 404
+            assert status(8000, "/api/v1/dashboard/state") == 404
+            assert status(8001, "/api/v1/dashboard/state") == 401
             assert status(8001, "/api/v1/admin/health") in {401, 403}
             with sqlite3.connect(db) as connection:
                 if mode == "upgrade" and not restart:
@@ -147,6 +152,8 @@ with sqlite3.connect(db) as connection:
                 writers = {row[0] for row in connection.execute("SELECT writer FROM isolation_probe")}
             headers = {"X-Remote-User-Id": "fixture-admin", "X-Remote-User-Groups": "system-admin"}
             assert status(8001, "/api/v1/admin/health", headers) == 200
+            assert status(8001, "/api/v1/dashboard/state", headers) == 200
+            assert status(8000, "/api/v1/dashboard/state", headers) == 404
             assert not legacy.exists()
             expected = {role + str(run) for role in pids for run in range(restart + 1)}
             assert writers == (expected | ({"legacy"} if mode == "upgrade" else set()))

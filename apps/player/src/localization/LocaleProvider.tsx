@@ -4,13 +4,13 @@ import type { Locale } from "./locale";
 import { getInitialLocale } from "./locale";
 import { messages } from "./messages";
 
-const LocaleContext = createContext<Locale>("en");
+export const MessagesContext = createContext(messages.en);
 
 export function LocaleProvider({ initialLocale, children }: { initialLocale?: Locale; children: ReactNode }) {
   const [locale] = useState(() => initialLocale ?? getInitialLocale());
   useLayoutEffect(() => { document.documentElement.lang = locale; }, [locale]);
 
-  return <LocaleContext.Provider value={locale}>{children}</LocaleContext.Provider>;
+  return <MessagesContext.Provider value={messages[locale]}>{children}</MessagesContext.Provider>;
 }
 
-export const useMessages = () => messages[useContext(LocaleContext)];
+export const useMessages = () => useContext(MessagesContext);

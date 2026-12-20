@@ -10,6 +10,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import ClassVar
 
 NGINX = shutil.which("nginx")
 CONFIG = Path(__file__).resolve().parents[3] / "rootfs/etc/nginx/nginx.conf"
@@ -17,8 +18,10 @@ CONFIG = Path(__file__).resolve().parents[3] / "rootfs/etc/nginx/nginx.conf"
 
 class Upstream(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    requests: ClassVar[list] = []
 
     def do_GET(self):
+        self.requests.append((self.path, self.headers))
         if self.headers.get("Upgrade") == "websocket":
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
@@ -48,6 +51,9 @@ class TestPublicLimits(unittest.TestCase):
         realip.write_text("set_real_ip_from 127.0.0.2;\nreal_ip_header X-Forwarded-For;\n")
         trusted = directory / "trusted_geo.conf"
         trusted.write_text("127.0.0.2 1;\n")
+        dashboard_key = directory / "dashboard_key.conf"
+        dashboard_key.write_text('proxy_set_header X-GuestPlayer-Dashboard "fixture-key";\n')
+        Upstream.requests = []
         upstream = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Upstream))
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
@@ -64,6 +70,7 @@ class TestPublicLimits(unittest.TestCase):
                   .replace("allow 172.30.32.2;", "allow 127.0.0.1;" if allow_admin else "deny 127.0.0.1;")
                   .replace("/etc/nginx/realip.conf", str(realip))
                   .replace("/etc/nginx/trusted_geo.conf", str(trusted))
+                  .replace("/etc/nginx/dashboard_key.conf", str(dashboard_key))
                   .replace("/dev/stdout", str(directory / "access.log")))
         config = re.sub(r"127\.0\.0\.1:900[01]", f"127.0.0.1:{upstream.server_port}", config)
         for zone in rates:
@@ -124,6 +131,7 @@ class TestPublicLimits(unittest.TestCase):
             ("/api/v1/session", False, 204, []),
             ("/api/v1/session", False, 429, fallback),
             ("/admin/", False, 404, fallback),
+            ("/api/v1/dashboard/state", False, 404, fallback),
             ("/api/v1/admin/health", True, 204, []),
         ):
             with self.subTest(path=path, expected_status=expected_status):
@@ -138,6 +146,20 @@ class TestPublicLimits(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(headers.get_all("X-Content-Type-Options"), ["nosniff"])
         self.assertEqual(headers.get_all("Content-Security-Policy"), ["default-src 'none'; frame-ancestors 'none'"])
+
+    def test_only_ingress_reaches_the_dashboard_api_with_its_key(self):
+        self.start_proxy()
+        for path in ("/api/v1/dashboard/state", "//api/v1/dashboard/state", "/api/v1/%64ashboard/state",
+                     "/api/v1/x/../dashboard/state"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path), 404)
+        self.assertEqual(Upstream.requests, [])
+        self.assertEqual(self.request("/api/v1/session"), 204)
+        self.assertNotIn("X-GuestPlayer-Dashboard", Upstream.requests[-1][1])
+        self.assertEqual(self.request("//api/v1/dashboard/search?q=a%20b", admin=True), 204)
+        path, headers = Upstream.requests[-1]
+        self.assertEqual(path, "/api/v1/dashboard/search?q=a%20b")
+        self.assertEqual(headers.get_all("X-GuestPlayer-Dashboard"), ["fixture-key"])
 
     def test_per_ip_budget_uses_only_trusted_forwarded_addresses(self):
         self.start_proxy(rates=("guest_http_ip",))

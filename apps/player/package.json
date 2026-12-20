@@ -2,7 +2,7 @@
   "name": "@guestplayer/player",
   "private": true,
   "type": "module",
-  "scripts": { "build": "vite build" },
+  "scripts": { "build": "vite build", "build:card": "vite build --config vite.dashboard.config.ts" },
   "dependencies": { "@guestplayer/shared": "0.1.0", "react": "^19.3.1", "react-dom": "^19.3.1" },
   "devDependencies": { "@vitejs/plugin-react": "^4.3.4", "vite": "^6.0.5", "typescript": "^5.7.2" }
 }

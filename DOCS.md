@@ -128,6 +128,38 @@ GuestPlayer opens from the sidebar and check the slug and permissions. If a gene
 is lost, check the invitation list before trying again. If only the QR fails, use the displayed link.
 Dashboard compatibility on a real Home Assistant installation has not yet been verified.
 
+### Player card for a Home Assistant dashboard
+
+`guestplayer-player-card.js` is an optional dashboard card with the guest player's layout: playback,
+search and queue, in the Home Assistant theme. It reaches this add-on through Ingress as the
+signed-in Home Assistant user, so it needs no token, invitation or other integration. It controls the
+player set in `ma_player_id` and shows the same queue as guests, including the marks of the devices
+that added tracks and the source colors in search results.
+
+The add-on installs the card at every start and after every update: it copies the file to
+`/config/www/guestplayer/` and registers it as a dashboard resource. A copy installed by hand earlier
+is switched to the new address. Reload the browser, choose **GuestPlayer** when adding a card, or use:
+
+```yaml
+type: custom:guestplayer-player-card
+```
+
+- If `/config/www` did not exist, restart Home Assistant once; the add-on log says so.
+- If dashboard resources are managed in YAML, add the address shown in the add-on log yourself, as a
+  JavaScript module.
+- Set `addon_slug` only to use another GuestPlayer installation than the one that installed the card.
+
+For this the add-on has write access to the Home Assistant configuration directory and API access.
+Only its startup step uses them; the guest player and admin panel run as users that cannot. After
+uninstalling the add-on, remove the resource and `/config/www/guestplayer/` yourself.
+
+The card needs the add-on to be running. Access follows
+[`admin_only`](#admin_only-admin-only): while it is on, only permitted administrators can use the
+card. Switching off **Guest player** does not affect it. Tracks added from the card have no mark. The
+guests' limits apply to each Home Assistant user: at most 20 tracks in one add, 40 of their tracks
+waiting, 100 waiting in total, and volume up to 70%. The card refreshes every two seconds while the
+dashboard is visible.
+
 ## Configuration
 
 After changing any option, restart the add-on.
@@ -136,7 +168,8 @@ After changing any option, restart the add-on.
 
 Leave this on (the default) to restrict the GuestPlayer admin panel to Home Assistant
 administrators permitted by the existing allow-list. Turn it off and restart the add-on to let
-any signed-in Home Assistant user manage invitations, devices, and guest player settings. Changing
+any signed-in Home Assistant user manage invitations, devices, and guest player settings, and use
+the dashboard player card. Changing
 the allow-list, viewing diagnostic events, and creating a database backup still require an
 authorized administrator.
 

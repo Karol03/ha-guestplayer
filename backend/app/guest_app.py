@@ -1,6 +1,7 @@
 """Guest application: the public player, invitation redemption and the only Music Assistant link.
 
 Served on the public port. It has no administrator routes and never serves the admin frontend.
+The dashboard player routes are reachable only through Home Assistant ingress (see api/v1/dashboard.py).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from starlette.responses import FileResponse, Response
 
 from app.api.errors import not_found_page
 from app.api.origin import allowed_origins, is_same_site
+from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.invitation import router as invitation_router
 from app.api.v1.player import router as player_router
 from app.auth.session import COOKIE_NAME, identify, require_player
@@ -310,6 +312,7 @@ if not player_dist.exists():
 
 app.include_router(invitation_router)
 app.include_router(player_router)
+app.include_router(dashboard_router)
 
 
 @app.get("/{asset_path:path}", include_in_schema=False)

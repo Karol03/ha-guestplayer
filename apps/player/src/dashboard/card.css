@@ -1,0 +1,37 @@
+/* Home Assistant theme over the guest player's layout (styles/player.css). */
+:host { display: block; }
+* { box-sizing: border-box; }
+.frame {
+  container-type: inline-size;
+  --ink: var(--primary-text-color);
+  --red: var(--primary-color);
+  --line: var(--divider-color);
+  --cream: var(--secondary-background-color);
+  color: var(--ink);
+}
+.player {
+  max-width: 36rem;
+  padding: 16px;
+  font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif));
+  font-weight: 500;
+}
+.track-title, .track-title.long {
+  margin-left: 0;
+  font-size: clamp(1.5rem, 9cqi, 2.5rem);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: normal;
+  -webkit-text-stroke: 0;
+}
+.player .track-artist { margin: 4px 0 16px; font-size: clamp(1rem, 5cqi, 1.35rem); letter-spacing: normal; }
+.queue h2 { font-size: 1.4rem; font-weight: 500; letter-spacing: normal; border-bottom-width: 2px; }
+.song-text b { font-size: 1rem; font-weight: 500; letter-spacing: normal; }
+.song-text span { color: var(--secondary-text-color); }
+.song-text span, .search-loading, .queue .queue-hint { font-family: inherit; }
+.search-row { border-width: 1px; border-radius: 8px; border-color: var(--secondary-text-color); }
+.search-row input::placeholder { color: var(--secondary-text-color); }
+.player input[type="range"]::-webkit-slider-thumb { border-radius: 50%; }
+.player input[type="range"]::-moz-range-thumb { border-radius: 50%; }
+.player .banner { color: var(--error-color); border-color: var(--error-color); }
+/* The marks' colors are chosen for the guest player's paper, so they keep it on any theme. */
+.queue .user-mark { background: #e5dad0; border-radius: 6px; }

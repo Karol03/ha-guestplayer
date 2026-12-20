@@ -134,7 +134,10 @@ else
     '
 fi
 
-# The Supervisor token is needed only for the ingress compatibility check.
+# The Supervisor token is needed only for the dashboard card and the ingress compatibility check.
+# The card step runs as root; its failure or a slow Home Assistant must not stop the add-on.
+chmod 0700 /root
+timeout 30 "${without_ma[@]}" python3 -m app.dashboard_card || true
 admin_ingress_ready=0
 if "${without_ma[@]}" "${admin[@]}" python3 -m app.auth.supervisor; then
     admin_ingress_ready=1
@@ -144,10 +147,17 @@ unset SUPERVISOR_TOKEN
 # Migrate once, before either application starts; the applications only wait for the schema.
 "${without_ma[@]}" "${guest[@]}" python3 -c "from app.core import run_migrations; run_migrations()"
 
+# nginx adds this key on the ingress listener only, so the guest app can tell dashboard requests
+# from public ones. It is new on every start; only root can read the file.
+dashboard_key="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+(umask 077; printf 'proxy_set_header X-GuestPlayer-Dashboard "%s";\n' "$dashboard_key" > /etc/nginx/dashboard_key.conf)
+
 # Guest app: public player, invitations and the only Music Assistant connection.
 # --no-access-log: nginx logs requests without query strings; --ws-max-size: oversized
 # WebSocket messages are refused before they are buffered.
-"${guest[@]}" uvicorn app.guest_app:app --host 127.0.0.1 --port 9000 \
+GUESTPLAYER_DASHBOARD_KEY="$dashboard_key" \
+    GUESTPLAYER_ADMIN_INGRESS_READY="$admin_ingress_ready" GUESTPLAYER_ADMIN_ONLY="$admin_only" \
+    "${guest[@]}" uvicorn app.guest_app:app --host 127.0.0.1 --port 9000 \
     --proxy-headers --forwarded-allow-ips 127.0.0.1 \
     --no-access-log --ws-max-size 16384 --limit-concurrency 320 &
 PLAYER_PID=$!

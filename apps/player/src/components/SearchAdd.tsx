@@ -11,6 +11,9 @@ interface Props {
   canAdd: boolean;
   disabled: boolean;
   onAction: (action: string, params?: Record<string, unknown>) => void;
+  // The dashboard card searches through Home Assistant instead of the guest API.
+  onSearch?: (query: string) => Promise<SearchResults>;
+  artworkUrl?: (resultId: string) => string | undefined;
 }
 
 const categories = [
@@ -52,7 +55,9 @@ function SearchArtwork({ src, source }: { src?: string; source?: ArtworkSource }
   </div>;
 }
 
-export function SearchAdd({ marker, canAdd, disabled, onAction }: Props) {
+export function SearchAdd({
+  marker, canAdd, disabled, onAction, onSearch = searchMusic, artworkUrl = searchArtworkUrl,
+}: Props) {
   const text = useMessages();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category>("songs");
@@ -75,7 +80,7 @@ export function SearchAdd({ marker, canAdd, disabled, onAction }: Props) {
       clearTimeout(timer);
       pending = true;
       setSearch({ status: "loading" });
-      void searchMusic(term).then(found => {
+      void onSearch(term).then(found => {
         if (!active) return;
         setSearch({ status: "done", results: found });
       }).catch(() => {
@@ -92,7 +97,7 @@ export function SearchAdd({ marker, canAdd, disabled, onAction }: Props) {
       clearTimeout(timer);
       submitSearch.current = null;
     };
-  }, [query, disabled]);
+  }, [query, disabled, onSearch]);
 
   const results = search.status === "done" ? search.results : null;
   const hasMatches = results && categories.some(({ bucket }) => results[bucket].length > 0);
@@ -141,7 +146,7 @@ export function SearchAdd({ marker, canAdd, disabled, onAction }: Props) {
           ? <p role="status" className="notice">{hasMatches ? text[empty] : text.noResults}</p>
           : <SongList label={text.searchResults}>{results[bucket].map(item => <li className="song search-result" key={item.result_id}>
             <SearchArtwork
-              src={item.has_artwork ? searchArtworkUrl(item.result_id) : undefined}
+              src={item.has_artwork ? artworkUrl(item.result_id) : undefined}
               source={item.artwork_source}
             />
             <div className="song-text"><b>{item.title || text.unknownTitle}</b>{item.artist && <span>{item.artist}</span>}</div>

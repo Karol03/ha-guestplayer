@@ -64,7 +64,10 @@ async def player_search(device: Device, q: str = Query("", max_length=200)) -> d
 
 @router.get("/search-artwork/{result_id}")
 async def player_search_artwork(request: Request, result_id: str) -> Response:
-    device = require_player(request, "search")
+    return await artwork_response(require_player(request, "search"), result_id)
+
+
+async def artwork_response(device: dict[str, Any], result_id: str) -> Response:
     try:
         artwork = await ma_proxy.search_artwork(device["device_id"], result_id)
     except ArtworkBusy as exc:

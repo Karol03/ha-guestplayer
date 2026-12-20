@@ -3,7 +3,7 @@ WORKDIR /workspace
 COPY package.json package-lock.json tsconfig.json vitest.config.ts vitest.setup.ts ./
 COPY apps apps
 COPY packages packages
-RUN npm ci --ignore-scripts && npm run build
+RUN npm ci --ignore-scripts && npm run build && npm run build:card
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 WORKDIR /app
@@ -21,8 +21,9 @@ COPY backend/app backend/app
 COPY backend/migrations backend/migrations
 COPY --from=frontend /workspace/apps/player/dist /app/frontend/player
 COPY --from=frontend /workspace/apps/admin/dist /app/frontend/admin
+COPY --from=frontend /workspace/dist/dashboard /app/frontend/dashboard
 COPY rootfs/etc/nginx/nginx.conf /etc/nginx/nginx.conf
-RUN touch /etc/nginx/realip.conf /etc/nginx/trusted_geo.conf
+RUN touch /etc/nginx/realip.conf /etc/nginx/trusted_geo.conf /etc/nginx/dashboard_key.conf
 EXPOSE 8000 8001
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh

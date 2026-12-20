@@ -1,6 +1,6 @@
 name: GuestPlayer
 slug: guestplayer
-version: "0.4.6"
+version: "0.5.0"
 description: Home Assistant music player with mobile and admin frontends
 # Only architectures the image is built and tested for; 32-bit ARM (armv7, armhf) is not.
 arch: [amd64, aarch64]
@@ -13,6 +13,13 @@ watchdog: http://[HOST]:[PORT:8000]/api/v1/health
 ports:
   8000/tcp: 8000
 ingress_port: 8001
+# Only for installing the dashboard card at startup (backend/app/dashboard_card.py). The path is below
+# /root so the unprivileged application users cannot read the Home Assistant configuration.
+homeassistant_api: true
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /root/homeassistant
 options:
   admin_only: true
   ma_url: ""
