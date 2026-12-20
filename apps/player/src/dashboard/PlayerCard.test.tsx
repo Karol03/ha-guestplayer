@@ -29,7 +29,7 @@ function addon() {
   });
   vi.stubGlobal("fetch", request);
   const callWS = vi.fn(async ({ type }: { type: string }) => type === "supervisor/ingress/info"
-    ? { slug, ingress_url: "/api/hassio_ingress/token-1/admin/" } : { session: "session1" });
+    ? { slug, ingress_url: "/api/hassio_ingress/token-1//admin/" } : { session: "session1" });
   const hass = { connected: true, language: "pl", user: { id: "owner" }, callWS } as unknown as Hass;
   const to = (path: string) => request.mock.calls.filter(([url]) => url === base + path);
   const actions = () => to("/actions").map(([, init]) => JSON.parse(String(init?.body)));

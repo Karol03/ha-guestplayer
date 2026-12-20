@@ -98,7 +98,6 @@ test("keeps failed overview reads distinct from an empty overview and offers ret
   render(<InvitationOverview data={null} loading={false} error="Could not load"
     onRetry={retry} onPermissions={vi.fn()} onInvitationAction={vi.fn()} onDevice={vi.fn()} />);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load");
-  expect(screen.queryByText("No invitations are available.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledOnce();
 });

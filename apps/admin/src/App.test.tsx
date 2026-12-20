@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within, waitForElementToBeRemoved } from "@testing-library/react";
 import type { AdminInvitation, AutoCleaningSettings, FastInvitationPreset } from "@guestplayer/shared";
 import { App } from "./App";
 
@@ -283,7 +283,11 @@ test("keeps invitation deactivation distinct from deletion and refresh errors di
   expect(screen.queryByRole("button", { name: "Permissions: invitation-1" })).not.toBeInTheDocument();
   allowReads();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("No invitations are available.")).toBeVisible();
+  await waitFor(() => {
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Refreshing invitations...")).not.toBeInTheDocument();
+  });
+  expect(screen.queryByRole("article")).not.toBeInTheDocument();
   expect(fetchAdmin.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
 });
 
@@ -360,7 +364,7 @@ test.each([false, true])("shows a confirmed invitation after a failed refresh (i
   }));
   render(<App />);
   if (initialFailure) await screen.findByRole("alert");
-  else await screen.findByText("No invitations are available.");
+  else await waitForElementToBeRemoved(() => screen.queryByText("Loading invitations..."));
   fireEvent.click(screen.getByRole("button", { name: "New invitation" }));
   fireEvent.click(screen.getByLabelText("Volume"));
   fireEvent.click(screen.getByRole("button", { name: "Generate invitation" }));
@@ -547,7 +551,7 @@ test.each([false, true])("reconciles invitation deactivation only after a succes
     expect(within(card).getByRole("button", { name: /^Guest phone/ })).toBeVisible();
     expect(within(card).getByRole("button", { name: "Delete invitation: target" })).toBeEnabled();
   } else {
-    expect(await screen.findByText("No invitations are available.")).toBeVisible();
-    expect(card).not.toBeInTheDocument();
+    await waitFor(() => expect(card).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   }
 });

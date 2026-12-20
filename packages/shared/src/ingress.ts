@@ -18,7 +18,8 @@ export class IngressError extends Error {
 }
 
 const ingressPath = "/api/hassio_ingress/";
-const ingressBase = /^(\/api\/hassio_ingress\/[A-Za-z0-9_-]+)(?:\/(?:admin\/?)?)?$/;
+// Supervisor joins "<token>/" and the entry "/admin/" as they are, which doubles the slash.
+const ingressBase = /^(\/api\/hassio_ingress\/[A-Za-z0-9_-]+)(?:\/{1,2}(?:admin\/?)?)?$/;
 export const ADDON_SLUG = /^[a-z0-9][a-z0-9_-]*$/;
 
 function commandErrorCode(error: unknown): unknown {

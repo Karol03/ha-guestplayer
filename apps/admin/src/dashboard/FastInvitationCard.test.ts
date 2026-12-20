@@ -22,7 +22,7 @@ const success = (token: string) => new Response(JSON.stringify({
 
 function setup() {
   const callWS = vi.fn<DashboardHass["callWS"]>(async ({ type }) =>
-    type === "supervisor/ingress/info" ? { slug, ingress_url: `${ingress}/admin/` } : { session });
+    type === "supervisor/ingress/info" ? { slug, ingress_url: `${ingress}//admin/` } : { session });
   const request = vi.fn<typeof fetch>().mockResolvedValue(success("fake-first"));
   vi.stubGlobal("fetch", request);
   const hass = { user, connected: true, callWS };
