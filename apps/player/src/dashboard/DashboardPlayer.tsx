@@ -9,7 +9,7 @@ import { resolveLocale } from "../localization/locale";
 import { messages } from "../localization/messages";
 import { ACTION_COOLDOWN_MS } from "../pages/PlayerPage";
 import type { MaState, Privilege } from "../services/playerApi";
-import { AddonClient, isDenied } from "./addonClient";
+import { AddonClient, failureCode, isDenied } from "./addonClient";
 
 export interface Hass extends IngressHass {
   language?: string;
@@ -57,6 +57,7 @@ export function DashboardPlayer({ hass, slug }: { hass: Hass; slug: string }) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [state, setState] = useState<MaState | null>(null);
   const [link, setLink] = useState<"connecting" | "up" | "down" | "denied">("connecting");
+  const [failure, setFailure] = useState("");
   const [error, setError] = useState<CardError | null>(null);
   const lastAction = useRef(-Infinity);
 
@@ -79,6 +80,7 @@ export function DashboardPlayer({ hass, slug }: { hass: Hass; slug: string }) {
         if (stop.signal.aborted || current !== version) return;
         if (isDenied(failure)) { setLink("denied"); return; }
         setLink("down");
+        setFailure(failureCode(failure));
         next = 2 * POLL_MS;
       }
       // A hidden dashboard waits for visibilitychange instead.
@@ -128,7 +130,7 @@ export function DashboardPlayer({ hass, slug }: { hass: Hass; slug: string }) {
   if (link === "denied") return <div className="player"><p role="alert" className="banner">{text.denied}</p></div>;
   return <MessagesContext.Provider value={text}>
     <div className="player">
-      {(link === "down" || !hass.connected) && <p role="status" className="banner">{text.offline}</p>}
+      {(link === "down" || !hass.connected) && <p role="status" className="banner">{text.offline}{link === "down" && ` (${failure})`}</p>}
       {error && <p role="alert" className="banner">{text[error]}</p>}
       <NowPlaying state={state} canSeek disabled={disabled} onSeek={position => action("seek", { position_seconds: position })} />
       <PlaybackControls privileges={ALL} player={state?.player ?? null} disabled={disabled} onAction={action} />

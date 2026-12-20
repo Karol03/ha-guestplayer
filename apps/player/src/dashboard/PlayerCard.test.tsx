@@ -144,7 +144,7 @@ test("a stopped add-on disables the controls until it answers again", async () =
   const ui = await mount(hass);
   server.state = () => reply({}, 502);
   await act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
-  expect(ui.getByRole("status")).toHaveTextContent("Brak połączenia z dodatkiem");
+  expect(ui.getByRole("status")).toHaveTextContent(/Brak połączenia z dodatkiem.*\(HTTP 502\)/);
   expect(ui.getByRole("button", { name: "Wstrzymaj" })).toBeDisabled();
   server.state = () => reply(initial());
   await act(async () => { await vi.advanceTimersByTimeAsync(2 * POLL_MS); });

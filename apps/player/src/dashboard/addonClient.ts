@@ -13,6 +13,10 @@ export class RequestFailed extends Error {
 export const isDenied = (error: unknown) =>
   error instanceof IngressError ? error.code === "denied" : error instanceof RequestFailed && error.status === 403;
 
+/** A short cause for the offline message: the HTTP status, or the step that failed. */
+export const failureCode = (error: unknown) =>
+  error instanceof RequestFailed ? `HTTP ${error.status}` : error instanceof IngressError ? "ingress" : "network";
+
 /** The add-on's player API, reached through ingress as the signed-in Home Assistant user. */
 export class AddonClient {
   #base?: string;

@@ -150,6 +150,8 @@ unset SUPERVISOR_TOKEN
 # nginx adds this key on the ingress listener only, so the guest app can tell dashboard requests
 # from public ones. It is new on every start; only root can read the file.
 dashboard_key="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+# The image ships an empty file with ordinary permissions, which umask would not change.
+rm -f /etc/nginx/dashboard_key.conf
 (umask 077; printf 'proxy_set_header X-GuestPlayer-Dashboard "%s";\n' "$dashboard_key" > /etc/nginx/dashboard_key.conf)
 
 # Guest app: public player, invitations and the only Music Assistant connection.

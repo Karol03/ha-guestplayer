@@ -46,7 +46,6 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
   const markerCapacity = MARKER_COLORS.length * USER_MARKS.length;
   return (
     <section aria-labelledby="invitation-overview">
-      <h2 className="overview-heading" id="invitation-overview">Invitations</h2>
       {loading && <p className="overview-feedback" role="status">{data ? "Refreshing invitations..." : "Loading invitations..."}</p>}
       {error && <div className="overview-feedback">
         <p className="error" role="alert">{data ? `Could not refresh the overview: ${error}` : error}</p>
@@ -54,12 +53,9 @@ export function InvitationOverview({ data, partial = false, awaitingRefresh, loa
       </div>}
       {partial && <p className="overview-feedback">Only confirmed new invitations are shown until the overview loads.</p>}
       {data && !partial && <p className="overview-feedback">
-        Invitation groups: {groups.length} / {MAX_INVITATION_GROUPS}.{" "}
-        Token markers: {usedMarkers} / {markerCapacity}.
         {groups.length >= MAX_INVITATION_GROUPS && " Remove an invitation before creating another."}
         {usedMarkers >= markerCapacity && " New devices cannot join until a token record is permanently removed."}
       </p>}
-      {data && !error && !loading && groups.length === 0 && <p className="overview-feedback">No invitations are available.</p>}
       <div className="invitation-grid">
         {groups.map(({ invitation, devices }) => {
           const dashboard = invitation.source === "dashboard";

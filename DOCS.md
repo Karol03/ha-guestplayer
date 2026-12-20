@@ -147,6 +147,9 @@ type: custom:guestplayer-player-card
 - If `/config/www` did not exist, restart Home Assistant once; the add-on log says so.
 - If dashboard resources are managed in YAML, add the address shown in the add-on log yourself, as a
   JavaScript module.
+- If the card reports no connection, the code in parentheses says why: `HTTP 502` means the add-on is not
+  running or still starting, `HTTP 503` that Supervisor is older than 2026.10.4 or could not be checked,
+  and `ingress` that Home Assistant could not open the add-on. The add-on log has the details.
 - Set `addon_slug` only to use another GuestPlayer installation than the one that installed the card.
 
 For this the add-on has write access to the Home Assistant configuration directory and API access.
